@@ -6,6 +6,7 @@
   import { api } from '../api';
   import { EDGE_KINDS, type Item } from '../types';
   import ItemNode from './ItemNode.svelte';
+  import { isDark } from '../theme.svelte';
 
   let { ongotoinbox }: { ongotoinbox?: () => void } = $props();
 
@@ -67,7 +68,7 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <div class="canvas">
-  <SvelteFlow bind:nodes bind:edges {nodeTypes} {onconnect} fitView>
+  <SvelteFlow bind:nodes bind:edges {nodeTypes} {onconnect} class={isDark() ? 'dark' : ''} fitView>
     <Background />
     <Controls />
   </SvelteFlow>

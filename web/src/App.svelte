@@ -1,5 +1,8 @@
 <script lang="ts">
   import { ApiError, api, clearToken, getToken, setToken } from './lib/api';
+  import Backdrop from './lib/backdrop/Backdrop.svelte';
+  import { appearance, applyCss, palette, save } from './lib/theme.svelte';
+  import Appearance from './lib/views/Appearance.svelte';
   import Canvas from './lib/views/Canvas.svelte';
   import Inbox from './lib/views/Inbox.svelte';
 
@@ -34,11 +37,21 @@
     }
   }
 
+  const pal = $derived(palette());
+  $effect(() => applyCss(pal));
+  $effect(() => {
+    // Track every saved field, then persist.
+    JSON.stringify([appearance.theme, appearance.custom, appearance.effect]);
+    save();
+  });
+
   function signOut() {
     clearToken();
     hasToken = false;
   }
 </script>
+
+<Backdrop choice={appearance.effect} seed={appearance.seed} palette={pal} />
 
 <header>
   <strong>cairn</strong>
@@ -47,8 +60,13 @@
       <button class:active={view === 'inbox'} onclick={() => (view = 'inbox')}>Inbox</button>
       <button class:active={view === 'canvas'} onclick={() => (view = 'canvas')}>Canvas</button>
     </nav>
-    <button class="link push" onclick={signOut} title="Forget the API token stored in this browser">Forget token</button>
   {/if}
+  <div class="push">
+    <Appearance />
+    {#if hasToken}
+      <button class="link" onclick={signOut} title="Forget the API token stored in this browser">Forget token</button>
+    {/if}
+  </div>
 </header>
 
 <main>

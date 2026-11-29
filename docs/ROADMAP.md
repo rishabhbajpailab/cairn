@@ -47,6 +47,7 @@ Each milestone should be usable on its own before the next one starts. Tick item
 - [x] `wrangler dev` end to end (wrangler 4.168, local SurrealDB 4.0.1): `make migrate` (idempotent), then REST capture → CAPTURES queue → consumer → SurrealDB → `GET /api/v1/items/{id}` and `/api/v1/query`, plus an `item.created` event on a `/hub` WebSocket. A bad `?token=` gets 401, and the static web app and SPA fallback are served. The browser UI itself hasn't been clicked through yet.
 
 ## M2: See it (web)
+- [x] **Themes and an animated background** (client-side only). Six preset themes plus a custom one, each a base (light, dark or auto) and two accent colours. Text, lines, readable accent text and button text are derived, so any two colours stay legible. The background effects (`web/src/lib/backdrop/effects.ts`: drift, breathing, pulse, fractal) draw only the theme's colours, at low opacity, on a ~160 px canvas stretched to the viewport. They run at 24 fps or less, pause in hidden tabs and hold still under reduced motion. In headless Chromium each one kept the main thread 1–2.5% busy. The choice is saved per browser.
 - [ ] Table view with filters (tags, type, indexed fields)
 - [ ] Richer `todo`, `hold-that-thought` and `bucket` renderers; type editors
 - [ ] Item detail view; archive, trash and restore in the UI
