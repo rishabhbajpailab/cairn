@@ -38,6 +38,8 @@ AI still goes through Cloudflare AI Gateway with the OpenRouter key stored there
 
 ## Amendment, 2026-11-27: sharing EoC's index and door
 
+> Superseded in part by ADR 0016 (2026-11-29): SurrealDB is no longer EoC's `index` container but a database host of its own, reached over the tailnet, and `eoc-cairn-index` is gone. The door half of this amendment stands.
+
 The author decided that Cairn uses EoC's `index` SurrealDB server itself, sharing the load rather than running a second database, and goes through EoC's door, which owns ports 80 and 443. EoC's index is disposable *by design* (EoC must survive losing it), but it's not treated as disposable in operation.
 
 - `compose.eoc.yaml` (the standard deployment, `make vps-up`) joins `cairn` to two internal networks that EoC's compose file creates with fixed names: `eoc-cairn-index` (cairn ↔ index) and `eoc-cairn-door` (door ↔ cairn). It also drops the published port.

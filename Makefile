@@ -18,8 +18,8 @@ test:                                  ## native: no Cloudflare or database need
 	cargo test --workspace
 
 SURREAL ?= http://127.0.0.1:8000
-# Keep equal to the `index` image in engine-of-creation/deploy/compose.yaml. To check a newer
-# version before EoC raises it: make db SURREAL_VERSION=v4.x.y && make db-init && make test-live
+# Keep equal to the database host's SurrealDB (ADR 0016) and EoC's `surrealdb` crate. To
+# check a newer version before the host is raised: make db SURREAL_VERSION=v4.x.y && make db-init && make test-live
 SURREAL_VERSION ?= v4.0.1
 test-live:                             ## SurrealHttpStore against a real SurrealDB (default: local `make db`)
 	CAIRN_SURREAL_URL=$(SURREAL) cargo test -p cairn-store --test live_surreal -- --nocapture
@@ -54,11 +54,9 @@ db-init:                               ## create namespace `cairn` / database `m
 	  -d 'DEFINE NAMESPACE IF NOT EXISTS cairn; USE NS cairn; DEFINE DATABASE IF NOT EXISTS main;' >/dev/null && echo ok
 
 # ── VPS (ADR 0014, docs/deploy.md) ────────────────────────────────────────────
-# Standard VPS deployment: sharing EoC's SurrealDB and door (compose.eoc.yaml).
-# Standalone: make vps-up COMPOSE="docker compose"
+# Standard VPS deployment: sharing EoC's door (compose.eoc.yaml); SurrealDB is on the
+# database host, over the tailnet (ADR 0016). Standalone: make vps-up COMPOSE="docker compose"
 COMPOSE ?= docker compose -f compose.yaml -f compose.eoc.yaml
-# EoC's folder on the server (its copied deploy/ folder, beside this clone), for vps-backup.
-EOC ?= ../engine-of-creation
 
 vps-up:                                ## pull the CI-built images (CAIRN_VERSION, default latest) + (re)start
 	$(COMPOSE) pull
@@ -74,10 +72,10 @@ vps-logs:
 	$(COMPOSE) logs -f --tail=100
 
 vps-backup:                            ## export Cairn's namespace to backups/ (no upload)
-	@EOC="$(EOC)" sh deploy/backup.sh --no-upload
+	@sh deploy/backup.sh --no-upload
 
 vps-backup-upload:                     ## export, then upload to S3/R2 (deploy/backup.env); weekly from cron
-	@EOC="$(EOC)" sh deploy/backup.sh
+	@sh deploy/backup.sh
 
 # Native, no containers, against `make db` (root/root). CAIRN_TOKENS comes from your shell,
 # e.g. CAIRN_TOKENS="me:admin:$$(printf %s devtoken | sha256sum | cut -d' ' -f1)".

@@ -83,9 +83,10 @@ jobs:
           import json
           m = json.load(open('merged.json'))['services']; s = json.load(open('standalone.json'))['services']
           net = lambda d, n: set(d[n].get('networks', {}))
-          # Only the sign-in faces the door; cairn only reaches the index; the gateway no EoC network.
+          # Only the sign-in faces the door; cairn joins no EoC network (SurrealDB is on its own
+          # host, over the tailnet: ADR 0016); the gateway no EoC network.
           assert net(m, 'cairn-sign-in') == {'default', 'eoc-door'}, net(m, 'cairn-sign-in')
-          assert net(m, 'cairn') == {'default', 'gateway', 'eoc-index'}, net(m, 'cairn')
+          assert net(m, 'cairn') == {'default', 'gateway'}, net(m, 'cairn')
           assert net(m, 'cairn-gateway') == {'gateway', 'gateway-egress'}, net(m, 'cairn-gateway')
           # Nothing published when sharing EoC; standalone publishes only the sign-in, on loopback.
           assert not any(v.get('ports') for v in m.values()), 'published with EoC'

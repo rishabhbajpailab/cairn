@@ -31,7 +31,7 @@ Since ADR 0014, Cairn has no Cloudflare Access in front, so its pages and API re
 ### Backups
 
 - `deploy/backup.sh`, weekly from the host's crontab:
-  - runs `surreal export` inside EoC's `index` as Cairn's own database user (no root);
+  - runs `surreal export` as Cairn's own database user (no root): inside EoC's `index` until ADR 0016, now in a throwaway container against the database host over the tailnet;
   - checks that the export defines Cairn's tables, then compresses it;
   - uploads it with rclone, in a container, to S3 or R2 (`deploy/backup.env`), with `--no-check-dest --s3-no-head` so a write-only key works;
   - prunes local copies after 35 days. The bucket's own lifecycle rule handles remote ones.
