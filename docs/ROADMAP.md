@@ -28,6 +28,7 @@ Each milestone should be usable on its own before the next one starts. Tick item
   - Ordering filters no longer match missing fields: SurrealQL sorts NONE first, and `MemStore` didn't match them.
   - Namespace and database must exist up front: `make db-init` locally.
 - [ ] Browser click-through of the web UI served by `cairn` (inbox, canvas, live refresh).
+- [x] **First-run guidance in the web UI.** A welcome page that checks the token and explains how to make one, an inbox and canvas that say what to do when empty, capture hints, and a seeded "Getting started" checklist (`POST /api/v1/onboarding`, `cairn_app::onboarding`): a bucket of setup to-dos (capture token, iOS Shortcut, timezone, Discord, spend limits, backup, canvas). Seeded once on a brand-new Cairn and never again once archived or trashed. Clicked through with Playwright against `cairn` and SurrealDB 4.0.1. Fixed on the way: a `write` token couldn't capture, although docs/ingest.md said it could, so the inbox's capture box never worked with the `ui:write` token.
 - [ ] **Check AI Gateway BYOK with OpenRouter.** Cloudflare docs (checked 2026-11-26) confirm the design. The live checks still need a deploy:
   - [x] Stored keys are injected on provider passthrough (`/openrouter/...`) only when no provider `Authorization` header is sent. The gateway sends none, and a test asserts that.
   - [x] `cf-aig-byok-alias` selects a non-default stored key on passthrough requests (the alias is ignored only on Unified Billing endpoints, which Cairn doesn't use).
@@ -46,6 +47,7 @@ Each milestone should be usable on its own before the next one starts. Tick item
 - [x] `wrangler dev` end to end (wrangler 4.168, local SurrealDB 4.0.1): `make migrate` (idempotent), then REST capture → CAPTURES queue → consumer → SurrealDB → `GET /api/v1/items/{id}` and `/api/v1/query`, plus an `item.created` event on a `/hub` WebSocket. A bad `?token=` gets 401, and the static web app and SPA fallback are served. The browser UI itself hasn't been clicked through yet.
 
 ## M2: See it (web)
+- [x] **Themes and an animated background** (client-side only). Six preset themes plus a custom one, each a base (light, dark or auto) and two accent colours. Text, lines, readable accent text and button text are derived, so any two colours stay legible. The background effects (`web/src/lib/backdrop/effects.ts`: drift, breathing, pulse, fractal) draw only the theme's colours, at low opacity, on a ~160 px canvas stretched to the viewport. They run at 24 fps or less, pause in hidden tabs and hold still under reduced motion. In headless Chromium each one kept the main thread 1–2.5% busy. The choice is saved per browser.
 - [ ] Table view with filters (tags, type, indexed fields)
 - [ ] Richer `todo`, `hold-that-thought` and `bucket` renderers; type editors
 - [ ] Item detail view; archive, trash and restore in the UI

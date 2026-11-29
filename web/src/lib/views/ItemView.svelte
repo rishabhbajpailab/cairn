@@ -3,6 +3,7 @@
   import { api } from '../api';
   import type { Mounted, RendererKind } from '../plugin-api';
   import { renderer } from '../plugins';
+  import { isDark } from '../theme.svelte';
   import type { Item } from '../types';
 
   let { item, kind = 'card', onchange }: { item: Item; kind?: RendererKind; onchange?: (i: Item) => void } = $props();
@@ -19,7 +20,9 @@
     action: async (name: string) => console.info('TODO(M2): run action', name),
     link: async (to: string, kind: string) => void (await api.link(item.id, to, kind)),
     navigate: (id: string) => (location.hash = `#/item/${id}`),
-    theme: (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') as 'light' | 'dark',
+    get theme() {
+      return (isDark() ? 'dark' : 'light') as 'light' | 'dark';
+    },
   };
 
   $effect(() => {
