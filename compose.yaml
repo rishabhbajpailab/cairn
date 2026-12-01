@@ -3,8 +3,9 @@
 #   (door or host proxy) -> cairn-sign-in (GitHub, Cairn's own OAuth App) -> cairn -> cairn-gateway
 #
 # This file alone runs Cairn standalone, with only the sign-in published, on 127.0.0.1:8787.
-# The standard deployment shares Engine of Creation's SurrealDB and door: add
-# compose.eoc.yaml (`make vps-up` does).
+# The standard deployment shares Engine of Creation's door: add compose.eoc.yaml
+# (`make vps-up` does). SurrealDB is on a database host of its own, shared with EoC and
+# reached over the tailnet (ADR 0016): SURREAL_URL in deploy/cairn.env.
 #   cp deploy/cairn.env.example deploy/cairn.env        # fill in
 #   cp deploy/gateway.env.example deploy/gateway.env    # fill in
 #   cp deploy/sign-in.env.example deploy/sign-in.env    # fill in; secrets in deploy/secrets/
@@ -39,9 +40,10 @@ services:
       GATEWAY_URL: http://cairn-gateway:8788
     volumes:
       - cairn-spool:/data            # the capture spool: back it up with the gateway ledger
-    # No ports: only cairn-sign-in reaches it.
+    # No ports: only cairn-sign-in reaches it. `default` is also its way out, through the
+    # host's Tailscale, to the database host (SURREAL_URL).
     networks: [default, gateway]
-    # Standalone with SurrealDB on the host itself: SURREAL_URL=http://host.docker.internal:8000
+    # Only for a SurrealDB on this host itself: SURREAL_URL=http://host.docker.internal:8000
     # (Surreal must listen where the Docker bridge can reach it, not only 127.0.0.1).
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on: [cairn-gateway]

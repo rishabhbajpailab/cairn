@@ -22,9 +22,11 @@ It runs on **a VPS, with Docker Compose** (ADR 0014), next to Engine of Creation
                             │ HTTP /rpc, CBOR (database-level user)       │ private network "gateway"
                             ▼                                             ▼
                     ┌────────────────────┐           ┌──────── cairn-gateway (container) ──────┐
-                    │ EoC's `index`      │           │ only holder of a spend credential        │
-                    │ (SurrealDB 4.0.1;  │           │ no published port · caps compiled in     │
-                    │  namespace cairn)  │           │ ledger: SQLite on its own volume         │
+                    │ database host,     │           │ only holder of a spend credential        │
+                    │ over the tailnet   │           │ no published port · caps compiled in     │
+                    │ (SurrealDB 4.0.1;  │           │ ledger: SQLite on its own volume         │
+                    │  namespace cairn;  │           │                                          │
+                    │  ADR 0016)         │           │                                          │
                     └────────────────────┘           └───────────────────┬──────────────────────┘
                                                                          │ cf-aig-authorization (no provider key)
                                                                          ▼

@@ -2,7 +2,7 @@
 
 A self-hosted second brain. Capture anything from your phone, scripts, webhooks or Discord into one typed graph. Arrange it on a visual canvas with buckets, tags and typed links. Let deterministic, hard-capped AI tasks summarize it, sort it and remind you about it.
 
-**Runs on:** a VPS with Docker Compose (two small Rust containers), SurrealDB 4.x, and OpenRouter through Cloudflare AI Gateway. It started on Cloudflare Workers; that path still builds (`workers/*`) but is legacy.
+**Runs on:** a VPS with Docker Compose (two small Rust containers), SurrealDB 4.x on a database host of its own over the tailnet, and OpenRouter through Cloudflare AI Gateway. It started on Cloudflare Workers; that path still builds (`workers/*`) but is legacy.
 
 - **Everything is an item.** To-dos, hold-that-thoughts, reminders, buckets, task definitions and their runs are all items. Plugins define each type's schema *and* its interactive renderers.
 - **Captures are never lost.** They're committed to a local spool on disk as soon as they arrive, and written to the database afterwards, even if the database is down for a while.

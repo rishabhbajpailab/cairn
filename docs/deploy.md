@@ -1,36 +1,46 @@
 # Deploy
 
-Cairn runs on the VPS that also hosts Engine of Creation (EoC), with Docker Compose (ADR 0014). It shares EoC's SurrealDB (EoC's `index` container, 4.0.1) and EoC's door (Caddy, the only thing with ports 80 and 443). Three containers:
+Cairn runs on the VPS that also hosts Engine of Creation (EoC), with Docker Compose (ADR 0014). It shares EoC's door (Caddy, the only thing with ports 80 and 443) and EoC's SurrealDB (4.0.1), which is on a **database host of its own**, reached over the tailnet at `surreal.glizzy.dev` (ADR 0016). Three containers:
 
 - **`cairn-sign-in`**: oauth2-proxy, with Cairn's **own** GitHub OAuth App (ADR 0015). It's the only way in. Pages need the GitHub sign-in. The machine routes (capture, webhooks, Discord, health; `deploy/sign-in.cfg`) are let through to Cairn's own token checks.
 - **`cairn`**: the API, the capture/task spool, the scheduler, live updates, and the web app. No published port, and not on any network the door is on: only `cairn-sign-in` reaches it.
 - **`cairn-gateway`**: the only holder of a spend credential. It has no published port and is reachable only from `cairn`.
 
 ```
- Internet ─▶ door (EoC) ─ eoc-cairn-door ─▶ cairn-sign-in ─▶ cairn ─ eoc-cairn-index ─▶ index (EoC's SurrealDB)
-                 │                                             │
-              inside ─▶ sign-in ─▶ book                      gateway (internal) ─▶ cairn-gateway ─▶ AI Gateway
+ Internet ─▶ door (EoC) ─ eoc-cairn-door ─▶ cairn-sign-in ─▶ cairn ── tailnet ──▶ database host (SurrealDB)
+                 │                                             │                        ▲
+              inside ─▶ sign-in ─▶ book ── tailnet ───────────┼────────────────────────┘
+                                                             gateway (internal) ─▶ cairn-gateway ─▶ AI Gateway
 ```
 
 Nothing of Cairn's is on EoC's `inside` network, so it can't reach EoC's book, which has no sign-in of its own. EoC's side of this is written up in its `docs/SETUP.md` ("Sharing the server with Cairn") and `docs/DECISIONS.md` ("Cairn shares the rented server").
 
 AI goes through Cloudflare AI Gateway with the OpenRouter key stored there (BYOK); that part doesn't care where Cairn runs.
 
-Running Cairn **standalone** (its own SurrealDB, its own proxy) is `compose.yaml` alone: `make vps-up COMPOSE="docker compose"`, `SURREAL_URL` in `deploy/cairn.env`, and a reverse proxy to `127.0.0.1:8787`, which is the sign-in (`deploy/Caddyfile.example`).
+**The database host** is set up and run by the operator, outside this repository. What Cairn needs from it:
+- SurrealDB **4.0.1**, the same as EoC's `surrealdb` crate.
+- It listens for the tailnet only. Port 8000 stays closed in the cloud firewall (Oracle's security list), and Tailscale's ACLs let only the VPS (and you) reach it. The connection is **plain HTTP**: the tailnet is what encrypts it, credentials included.
+- `surreal.glizzy.dev` has an `A` record pointing at the host's **tailnet** address (`tailscale ip -4` there). With Cloudflare it must be DNS-only, not proxied.
+- **Tailscale runs on the VPS itself**, not in a container. `cairn`, and the throwaway containers below, reach the tailnet through it. Check from the VPS that a container gets through:
+  ```sh
+  docker run --rm curlimages/curl:8.11.1 -fsS http://surreal.glizzy.dev:8000/health && echo reached
+  ```
+
+Running Cairn **standalone** (its own proxy; a SurrealDB of its choosing) is `compose.yaml` alone: `make vps-up COMPOSE="docker compose"`, `SURREAL_URL` in `deploy/cairn.env`, and a reverse proxy to `127.0.0.1:8787`, which is the sign-in (`deploy/Caddyfile.example`).
 
 ## VPS: one-time setup
 
-1. **EoC first.** EoC's compose project must be up, with its changes for Cairn (the `eoc-cairn-index` and `eoc-cairn-door` networks, and the door's `sites/` import). Its `docker compose up -d` creates the two networks.
-2. **Cairn's namespace and user in EoC's SurrealDB.** From EoC's folder on the server (`~/engine-of-creation`, its copied `deploy` folder; Cairn's clone sits beside it at `~/cairn`), make up Cairn's password and run the init script with EoC's root password (read from EoC's `.env`):
+1. **EoC first, and the database host.** EoC's compose project must be up, with its changes for Cairn (the `eoc-cairn-door` network and the door's `sites/` import). Its `docker compose up -d` creates the network. The database host must be reachable (the check above).
+2. **Cairn's namespace and user on the database host.** From Cairn's folder on the VPS (`~/cairn`), make up Cairn's password and run the init script with the database host's root password:
    ```sh
    CAIRN_PASS="$(openssl rand -hex 24)"; echo "SURREAL_PASS for deploy/cairn.env: $CAIRN_PASS"
-   sed "s/CHANGE_ME/$CAIRN_PASS/" ../cairn/deploy/surreal-init.surql | \
-     docker run --rm -i --network eoc-cairn-index surrealdb/surrealdb:v4.0.1 sql \
-     --endpoint http://index:8000 --user root --pass "$(sed -n 's/^INDEX_PASSWORD=//p' .env)" --hide-welcome
+   sed "s/CHANGE_ME/$CAIRN_PASS/" deploy/surreal-init.surql | \
+     docker run --rm -i surrealdb/surrealdb:v4.0.1 sql \
+     --endpoint http://surreal.glizzy.dev:8000 --user root --pass '<the database host root password>' --hide-welcome
    ```
-   - It runs in a **throwaway container** on `eoc-cairn-index`, not inside `index`, because `surreal sql` saves everything it's given to a `history.txt` in its working directory, Cairn's password included. The throwaway container takes that file with it. The password is substituted on the way in, so it's never written into the checkout.
+   - It runs in a **throwaway container**, not on the database host or in the checkout, because `surreal sql` saves everything it's given to a `history.txt` in its working directory, Cairn's password included. The throwaway container takes that file with it. The password is substituted on the way in, so it's never written into the checkout.
    - It creates namespace `cairn`, database `main`, and a **database-level** user `cairn` (role EDITOR). Cairn never touches EoC's `eoc` namespace, and this user can't log in to it (tried). EoC's rebuild only rewrites rows in `eoc` and never removes a namespace.
-   - Use the same image tag as EoC's `index`.
+   - Use the same image tag as the database host's SurrealDB.
 3. **OpenRouter.**
    - Create a **dedicated** regular API key for Cairn, with a **credit limit and reset**. Turn auto top-up off.
    - Never create a management key for this.
@@ -54,7 +64,7 @@ Running Cairn **standalone** (its own SurrealDB, its own proxy) is `compose.yaml
    chmod 644 deploy/secrets/*      # oauth2-proxy runs as a non-root user; the folder stays 700
    chmod 600 deploy/*.env
    ```
-   - `deploy/cairn.env` gets `SURREAL_PASS` (from step 2) and `CAIRN_TOKENS` (hash each token with `make hash`). `compose.eoc.yaml` sets `SURREAL_URL=http://index:8000`.
+   - `deploy/cairn.env` gets `SURREAL_PASS` (from step 2) and `CAIRN_TOKENS` (hash each token with `make hash`). `SURREAL_URL` is already `http://surreal.glizzy.dev:8000` in the example; it is the database host's tailnet name, never an address on the open Internet.
    - `deploy/gateway.env` gets `CF_AIG_TOKEN`, plus your account ID in `AIG_BASE_URL`.
    - `deploy/sign-in.env` gets the OAuth App's client ID, the callback URL, and your GitHub user name: the one account that may sign in.
    - Each container refuses to start if it can see the other one's secrets.
@@ -112,12 +122,12 @@ In the commands below, `$COMPOSE` means `docker compose -f compose.yaml -f compo
   1. Make a **private bucket** of its own, with a key scoped to it: in R2, an "Object Read & Write" token for that bucket; in S3, an IAM user allowed only `s3:PutObject` on `<bucket>/cairn/*`. Add a lifecycle rule that deletes objects after about 180 days.
   2. `cp deploy/backup.env.example deploy/backup.env`, fill it in, and `chmod 600` it.
   3. Try it once with `make vps-backup-upload`. It runs `deploy/backup.sh`, which:
-     - exports Cairn's namespace inside EoC's `index` container, as Cairn's own user (no root password);
+     - exports Cairn's namespace from the database host (`SURREAL_URL`, over the tailnet), in a throwaway `surrealdb/surrealdb:v4.0.1` container, as Cairn's own user (no root password);
      - checks that the export defines Cairn's tables, then compresses it to `backups/cairn-<UTC time>.surql.gz`;
      - uploads it with rclone, in a container, so nothing is installed on the host;
      - deletes local copies older than 35 days.
 
-     It fails, and uploads nothing, if the export fails or looks empty. `EOC=<EoC's folder>` if it isn't `../engine-of-creation`.
+     It fails, and uploads nothing, if the export fails or looks empty, for example when the database host or the tailnet is down. `SURREAL_IMAGE=…` to match a different host version.
   4. Add it to the host's crontab (`crontab -e`), for example Sundays at 03:17:
      ```
      17 3 * * 0  cd ~/cairn && sh deploy/backup.sh >> backups/backup.log 2>&1
@@ -129,13 +139,13 @@ In the commands below, `$COMPOSE` means `docker compose -f compose.yaml -f compo
   1. Run step 2 of the one-time setup again. It recreates the namespace, the database and the `cairn` user; backups don't contain the user, because SurrealDB redacts password hashes in exports.
   2. From Cairn's folder, as Cairn's own user, in a throwaway container. `surreal sql` writes everything it's given to `history.txt`, here the whole backup, and Cairn's user may not use `surreal import`, which needs OWNER:
      ```sh
-     zcat backups/cairn-<time>.surql.gz | docker run --rm -i --network eoc-cairn-index surrealdb/surrealdb:v4.0.1 sql \
-       --endpoint http://index:8000 --user cairn --pass "$(sed -n 's/^SURREAL_PASS=//p' deploy/cairn.env)" \
+     zcat backups/cairn-<time>.surql.gz | docker run --rm -i surrealdb/surrealdb:v4.0.1 sql \
+       --endpoint "$(sed -n 's/^SURREAL_URL=//p' deploy/cairn.env)" --user cairn --pass "$(sed -n 's/^SURREAL_PASS=//p' deploy/cairn.env)" \
        --auth-level database --namespace cairn --database main --hide-welcome
      ```
      To fetch a file from the bucket first: `docker run --rm --env-file deploy/backup.env -v "$PWD/backups:/backups" rclone/rclone:1.68.2 copy backup:<bucket>/cairn/<file> /backups/`.
   3. `make vps-up`. Tried end to end: items, the ops log, captures, the migration record and the ops-log guard all come back.
-- **SurrealDB upgrades** (shared with EoC, which pins `index` to its `surrealdb` crate). Before EoC raises the version, run Cairn's contract against the new one locally: `make db SURREAL_VERSION=v4.x.y && make db-init && make test-live`. EoC's index publishes no port, so the test can't run against it directly.
+- **SurrealDB upgrades** (the database host is shared with EoC, whose `surrealdb` crate must match it). Before the host is raised, run Cairn's contract against the new version locally: `make db SURREAL_VERSION=v4.x.y && make db-init && make test-live`. Don't point `make test-live` at the real host: it writes to the namespace it's given.
 - **Config without a rebuild:** mount a file and set `CAIRN_CONFIG` (see `deploy/cairn.env.example`). Otherwise `config/cairn.toml` is embedded at build time.
 
 ## Local development (native, no containers)
@@ -250,3 +260,42 @@ make dev-api                  # terminal 2  (wrangler dev wires the Service Bind
 make web                      # terminal 3  (Vite, proxies /api and /hub to :8787)
 make migrate TOKEN=<admin token> API=http://127.0.0.1:8787
 ```
+
+## Moving to the database host
+
+For a VPS set up before ADR 0016, when SurrealDB was EoC's `index` container on the same VPS. Only Cairn's namespace needs carrying over: EoC's part fills again from the book (EoC's `docs/SETUP.md`, "Moving from the index container to the index host", has its side). While `cairn` is stopped (steps 2 to 6), captures are refused (502) and the sender has to retry, so pick a quiet time. Once it's running again, a capture is spooled even if the new host isn't answering yet, and delivered when it is.
+
+1. **A final backup from the old `index`**, while it's still running. Use the old way, because the new `deploy/backup.sh` only knows the new host. Run it from Cairn's folder, **before** `git pull`:
+   ```sh
+   make vps-backup        # the pre-ADR-0016 script: exports inside EoC's index container
+   ls -l backups/          # note the newest cairn-<time>.surql.gz
+   ```
+   If you've already pulled, run the same export by hand:
+   ```sh
+   docker compose --project-directory ../engine-of-creation exec -T index /surreal export \
+     --endpoint http://localhost:8000 --user cairn --pass "$(sed -n 's/^SURREAL_PASS=//p' deploy/cairn.env)" \
+     --auth-level database --namespace cairn --database main --users false - | gzip -9 > backups/cairn-move.surql.gz
+   zcat backups/cairn-move.surql.gz | grep -q "DEFINE TABLE item" && echo "looks like a backup"
+   ```
+   Upload a copy too (`make vps-backup-upload` before pulling, or the rclone line under "Restoring"), so it isn't only on the VPS.
+2. **Stop Cairn** so nothing new is written to the old index: `docker compose -f compose.yaml -f compose.eoc.yaml stop cairn`. The sign-in keeps answering. Captures get a 502 until step 6.
+3. **Get the new files:** `git pull`. Check that `deploy/cairn.env` has `SURREAL_URL=http://surreal.glizzy.dev:8000` (the old file had none, since compose set it) and that the curl check under "The database host" passes.
+4. **Cairn's namespace and user on the new host:** step 2 of the one-time setup, with the **same** `SURREAL_PASS` that's already in `deploy/cairn.env` instead of a new one:
+   ```sh
+   sed "s/CHANGE_ME/$(sed -n 's/^SURREAL_PASS=//p' deploy/cairn.env)/" deploy/surreal-init.surql | \
+     docker run --rm -i surrealdb/surrealdb:v4.0.1 sql \
+     --endpoint http://surreal.glizzy.dev:8000 --user root --pass '<the database host root password>' --hide-welcome
+   ```
+5. **Restore** the backup from step 1 into the new host: step 2 of "Restoring Cairn's namespace" (above), with that file.
+6. **Start Cairn on the new host:**
+   ```sh
+   make vps-up            # recreates cairn without the eoc-cairn-index network
+   make vps-migrate       # idempotent; confirms the schema is all there
+   make vps-logs          # no Surreal errors; the spool drains
+   docker compose -f compose.yaml -f compose.eoc.yaml exec cairn cairn spool status   # pending → 0, dead 0
+   ```
+   Open Cairn and check that recent items, the canvas and search are there. Send a capture and see it arrive.
+7. **Take a backup the new way:** `make vps-backup-upload`. That checks the export over the tailnet and the upload together.
+8. **Afterwards** (EoC's side): once both projects have worked on the new host for a week or two, EoC's `index` volume and the `eoc-cairn-index` network can go. Until then the old volume holds the last copy of Cairn's data that isn't in a bucket. Don't remove it before step 7 has succeeded.
+
+To go back, before step 8: put `SURREAL_URL=http://index:8000` in `deploy/cairn.env`, check out the commit before ADR 0016 (which joins `eoc-cairn-index` again), and `make vps-up`. Anything captured on the new host after step 6 would have to be exported from there and restored into the old index.
