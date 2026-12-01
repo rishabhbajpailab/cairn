@@ -6,7 +6,7 @@
 
 ## Context
 
-Since the ADR 0014 amendment, Cairn has used EoC's `index` container on the same VPS (Lightsail), over a private Docker network, `eoc-cairn-index`. The author is moving SurrealDB off that VPS to a database host of its own on Oracle Cloud. It runs pay as you go, so an idle database isn't reclaimed and it stays up past the free limits. It's reached by the name `surreal.glizzy.dev`, with both machines on the same tailnet. The author sets up and runs that host; this repository only has to be ready for it.
+Since the ADR 0014 amendment, Cairn has used EoC's `index` container on the same VPS (Lightsail), over a private Docker network, `eoc-cairn-index`. The author is moving SurrealDB off that VPS to a database host of its own on Oracle Cloud. It runs pay as you go, so an idle database isn't reclaimed and it stays up past the free limits. Both machines are on the same tailnet, and it's reached by its tailnet name. The author sets up and runs that host; this repository only has to be ready for it.
 
 Decisions the author made on 2026-11-29:
 
@@ -16,7 +16,7 @@ Decisions the author made on 2026-11-29:
 
 ## Decision
 
-- **`SURREAL_URL=http://surreal.glizzy.dev:8000`** in `deploy/cairn.env`, and as the default in `config/cairn.toml`. The DNS record holds the host's **tailnet** address (100.x.y.z). With Cloudflare it's a DNS-only record, not proxied. It's public, but the address only answers on the tailnet.
+- **`SURREAL_URL`** in `deploy/cairn.env` holds the host's address. The repository ships it **blank**, there and in `config/cairn.toml` (amended 2026-12-01: it used to name a host; this repository is public). Each deployment fills it in with `http://<database host>:8000`, normally the host's MagicDNS name on the tailnet. Cairn refuses to start while both are blank.
 - **`cairn` joins no EoC network.** `compose.eoc.yaml` no longer joins `eoc-cairn-index` or sets `SURREAL_URL`. `cairn` reaches the database host through its `default` network and the VPS's own Tailscale, which runs on the host, not in a container. CI's network check now expects `cairn` on `{default, gateway}` only. The sign-in still joins only `eoc-cairn-door`, and the gateway still joins no EoC network.
 - **Never a SurrealDB address on the open Internet.** Credentials go with every request over plain HTTP. On the database host, SurrealDB listens for the tailnet only, port 8000 stays closed in the cloud firewall (Oracle's security list), and Tailscale's ACLs let only the VPS (and the operator) reach it.
 - **Backups** (`deploy/backup.sh`) run `surreal export` in a throwaway `surrealdb/surrealdb:v4.0.1` container (`SURREAL_IMAGE`) against `SURREAL_URL`, instead of `docker compose exec index`. Still as Cairn's own user, still `--users false`. The `EOC` variable is gone.
