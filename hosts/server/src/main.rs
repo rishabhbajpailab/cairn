@@ -79,7 +79,7 @@ fn surreal(cfg: &CoreConfig) -> Result<Arc<Surreal>, String> {
     Ok(Arc::new(SurrealHttpStore::new(
         http,
         SurrealConfig {
-            url: env("SURREAL_URL").unwrap_or_else(|| s.url.clone()),
+            url: s.endpoint(env("SURREAL_URL").as_deref()).map_err(|e| e.to_string())?,
             namespace: env("SURREAL_NS").unwrap_or_else(|| s.namespace.clone()),
             database: env("SURREAL_DB").unwrap_or_else(|| s.database.clone()),
             username: need("SURREAL_USER")?,

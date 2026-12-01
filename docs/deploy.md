@@ -1,6 +1,6 @@
 # Deploy
 
-Cairn runs on the VPS that also hosts Engine of Creation (EoC), with Docker Compose (ADR 0014). It shares EoC's door (Caddy, the only thing with ports 80 and 443) and EoC's SurrealDB (4.0.1), which is on a **database host of its own**, reached over the tailnet at `surreal.glizzy.dev` (ADR 0016). Three containers:
+Cairn runs on the VPS that also hosts Engine of Creation (EoC), with Docker Compose (ADR 0014). It shares EoC's door (Caddy, the only thing with ports 80 and 443) and EoC's SurrealDB (4.0.1), which is on a **database host of its own**, reached over the tailnet at `SURREAL_URL` (ADR 0016). Three containers:
 
 - **`cairn-sign-in`**: oauth2-proxy, with Cairn's **own** GitHub OAuth App (ADR 0015). It's the only way in. Pages need the GitHub sign-in. The machine routes (capture, webhooks, Discord, health; `deploy/sign-in.cfg`) are let through to Cairn's own token checks.
 - **`cairn`**: the API, the capture/task spool, the scheduler, live updates, and the web app. No published port, and not on any network the door is on: only `cairn-sign-in` reaches it.
@@ -20,10 +20,11 @@ AI goes through Cloudflare AI Gateway with the OpenRouter key stored there (BYOK
 **The database host** is set up and run by the operator, outside this repository. What Cairn needs from it:
 - SurrealDB **4.0.1**, the same as EoC's `surrealdb` crate.
 - It listens for the tailnet only. Port 8000 stays closed in the cloud firewall (Oracle's security list), and Tailscale's ACLs let only the VPS (and you) reach it. The connection is **plain HTTP**: the tailnet is what encrypts it, credentials included.
-- `surreal.glizzy.dev` has an `A` record pointing at the host's **tailnet** address (`tailscale ip -4` there). With Cloudflare it must be DNS-only, not proxied.
+- Its name resolves to its **tailnet** address: the MagicDNS name (`<host>.<tailnet>.ts.net`) needs no DNS record of your own. The name is never committed. It goes in `SURREAL_URL` in `deploy/cairn.env`, which ships blank; Cairn refuses to start until it's set.
 - **Tailscale runs on the VPS itself**, not in a container. `cairn`, and the throwaway containers below, reach the tailnet through it. Check from the VPS that a container gets through:
   ```sh
-  docker run --rm curlimages/curl:8.11.1 -fsS http://surreal.glizzy.dev:8000/health && echo reached
+  SURREAL_URL=http://<database host>:8000      # your own; also used in the setup below
+  docker run --rm curlimages/curl:8.11.1 -fsS "$SURREAL_URL/health" && echo reached
   ```
 
 Running Cairn **standalone** (its own proxy; a SurrealDB of its choosing) is `compose.yaml` alone: `make vps-up COMPOSE="docker compose"`, `SURREAL_URL` in `deploy/cairn.env`, and a reverse proxy to `127.0.0.1:8787`, which is the sign-in (`deploy/Caddyfile.example`).
@@ -36,7 +37,7 @@ Running Cairn **standalone** (its own proxy; a SurrealDB of its choosing) is `co
    CAIRN_PASS="$(openssl rand -hex 24)"; echo "SURREAL_PASS for deploy/cairn.env: $CAIRN_PASS"
    sed "s/CHANGE_ME/$CAIRN_PASS/" deploy/surreal-init.surql | \
      docker run --rm -i surrealdb/surrealdb:v4.0.1 sql \
-     --endpoint http://surreal.glizzy.dev:8000 --user root --pass '<the database host root password>' --hide-welcome
+     --endpoint "$SURREAL_URL" --user root --pass '<the database host root password>' --hide-welcome
    ```
    - It runs in a **throwaway container**, not on the database host or in the checkout, because `surreal sql` saves everything it's given to a `history.txt` in its working directory, Cairn's password included. The throwaway container takes that file with it. The password is substituted on the way in, so it's never written into the checkout.
    - It creates namespace `cairn`, database `main`, and a **database-level** user `cairn` (role EDITOR). Cairn never touches EoC's `eoc` namespace, and this user can't log in to it (tried). EoC's rebuild only rewrites rows in `eoc` and never removes a namespace.
@@ -64,7 +65,7 @@ Running Cairn **standalone** (its own proxy; a SurrealDB of its choosing) is `co
    chmod 644 deploy/secrets/*      # oauth2-proxy runs as a non-root user; the folder stays 700
    chmod 600 deploy/*.env
    ```
-   - `deploy/cairn.env` gets `SURREAL_PASS` (from step 2) and `CAIRN_TOKENS` (hash each token with `make hash`). `SURREAL_URL` is already `http://surreal.glizzy.dev:8000` in the example; it is the database host's tailnet name, never an address on the open Internet.
+   - `deploy/cairn.env` gets `SURREAL_PASS` (from step 2) and `CAIRN_TOKENS` (hash each token with `make hash`). `SURREAL_URL` is blank in the example: fill in `http://<database host>:8000`, the host's tailnet name, never an address on the open Internet.
    - `deploy/gateway.env` gets `CF_AIG_TOKEN`, plus your account ID in `AIG_BASE_URL`.
    - `deploy/sign-in.env` gets the OAuth App's client ID, the callback URL, and your GitHub user name: the one account that may sign in.
    - Each container refuses to start if it can see the other one's secrets.
@@ -279,12 +280,12 @@ For a VPS set up before ADR 0016, when SurrealDB was EoC's `index` container on 
    ```
    Upload a copy too (`make vps-backup-upload` before pulling, or the rclone line under "Restoring"), so it isn't only on the VPS.
 2. **Stop Cairn** so nothing new is written to the old index: `docker compose -f compose.yaml -f compose.eoc.yaml stop cairn`. The sign-in keeps answering. Captures get a 502 until step 6.
-3. **Get the new files:** `git pull`. Check that `deploy/cairn.env` has `SURREAL_URL=http://surreal.glizzy.dev:8000` (the old file had none, since compose set it) and that the curl check under "The database host" passes.
+3. **Get the new files:** `git pull`. Check that `deploy/cairn.env` has `SURREAL_URL=http://<database host>:8000` (the old file had none, since compose set it; and if `CAIRN_CONFIG` points at a copy of the config, blank its old `http://index:8000`) and that the curl check under "The database host" passes.
 4. **Cairn's namespace and user on the new host:** step 2 of the one-time setup, with the **same** `SURREAL_PASS` that's already in `deploy/cairn.env` instead of a new one:
    ```sh
    sed "s/CHANGE_ME/$(sed -n 's/^SURREAL_PASS=//p' deploy/cairn.env)/" deploy/surreal-init.surql | \
      docker run --rm -i surrealdb/surrealdb:v4.0.1 sql \
-     --endpoint http://surreal.glizzy.dev:8000 --user root --pass '<the database host root password>' --hide-welcome
+     --endpoint "$(sed -n 's/^SURREAL_URL=//p' deploy/cairn.env)" --user root --pass '<the database host root password>' --hide-welcome
    ```
 5. **Restore** the backup from step 1 into the new host: step 2 of "Restoring Cairn's namespace" (above), with that file.
 6. **Start Cairn on the new host:**
