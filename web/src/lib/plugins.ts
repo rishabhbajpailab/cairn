@@ -39,3 +39,9 @@ export async function renderer(typeName: string, kind: RendererKind): Promise<Re
   const views = await cache.get(typeName)!;
   return views[kind] ?? (kind === 'node' ? views.card : undefined) ?? jsonRenderer;
 }
+
+/** Does the plugin ship its own renderer of this kind (no fallback)? */
+export async function hasRenderer(typeName: string, kind: RendererKind): Promise<boolean> {
+  if (!cache.has(typeName)) cache.set(typeName, load(typeName));
+  return !!(await cache.get(typeName)!)[kind];
+}

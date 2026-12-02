@@ -15,6 +15,8 @@ export interface Item {
   source: { kind: string; ref?: string; label?: string };
   created_at: string;
   updated_at: string;
+  archived_at?: string;
+  trashed_at?: string;
 }
 
 export interface Edge {
@@ -48,6 +50,12 @@ export interface TypeInfo {
   index: Record<string, string>;
   actions: Record<string, { discord_button?: string }>;
   views?: string;
+  /** URL of the payload's JSON Schema (drives the generic editor). */
+  schema?: string;
+  /** false for types only the scheduler writes (task, task-run). */
+  creatable?: boolean;
+  /** payload field the title is derived from */
+  title_from?: string;
 }
 
 export const EDGE_KINDS = ['relates', 'contains', 'blocks', 'derived-from', 'remind-about'] as const;

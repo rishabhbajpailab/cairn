@@ -67,7 +67,23 @@ Ops are append-only. A SurrealDB event (`op_append_only` in `schema/0001_init.su
 kind ∈ item.create | item.patch | item.lifecycle | edge.create | edge.delete |
        view.patch | item.purge
 ```
+An `item.patch` merges `payload`, `idx`, `title`, `tags` and `pinned`, then removes the top-level keys in `unset` (if any) from both `payload` and `idx`.
 When GC purges an item it writes an `item.purge` tombstone op. Older ops for that item get their `before` and `after` cleared, so the deleted content doesn't survive in the history.
+
+## Editing (REST, write scope)
+
+The web UI's detail panel, inbox and canvas use these. Every write goes through `Store::apply` (invariant 2) and is validated against the type's schema.
+
+| Route | Does |
+|---|---|
+| `POST /api/v1/items` `{ type, payload, tags? }` | Create an item from a full payload (201). `task` and `task-run` are refused (`not_creatable`): runs come only from the scheduler, and task definitions need the DAG lint (M5). |
+| `PATCH /api/v1/items/{id}` `{ payload?, tags?, pinned? }` | `payload` is a one-level merge patch: keys are merged, and a `null` value **removes** that key from `payload` and `idx` (op field `unset`). Clearing a required field fails validation (422 `invalid_payload`). `tags` replaces the list. |
+| `POST /api/v1/items/{id}/lifecycle` `{ to }` | `active`, `archived` or `trashed`. "Delete" in the UI is always a move to trash, with Undo; only GC purges (docs/lifecycle-gc.md). |
+| `POST /api/v1/edges` `{ from, to, kind }` / `DELETE /api/v1/edges/{id}` | Link (409 if that exact link exists) / unlink (404 if gone). |
+
+`GET /api/v1/types` also returns each type's `schema` URL (`/plugins/types/<name>/schema.json`, served next to `views.js`), `title_from` and `creatable`. The web app builds its generic editor from the schema; the server stays the judge of what's valid.
+
+Two concurrent SurrealDB transactions that touch the same keys (two item writes both updating the title `FULLTEXT` index, for example) abort one of them with "This transaction can be retried". `SurrealHttpStore::apply` resends the whole batch, up to 4 attempts in all: nothing was committed, and the ids are fixed, so a resend is safe.
 
 ## Query
 

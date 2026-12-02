@@ -50,8 +50,11 @@ Each milestone should be usable on its own before the next one starts. Tick item
 ## M2: See it (web)
 - [x] **Themes and an animated background** (client-side only). Six preset themes plus a custom one, each a base (light, dark or auto) and two accent colours. Text, lines, readable accent text and button text are derived, so any two colours stay legible. The background effects (`web/src/lib/backdrop/effects.ts`: drift, breathing, pulse, fractal) draw only the theme's colours, at low opacity, on a ~160 px canvas stretched to the viewport. They run at 24 fps or less, pause in hidden tabs and hold still under reduced motion. In headless Chromium each one kept the main thread 1–2.5% busy. The choice is saved per browser.
 - [ ] Table view with filters (tags, type, indexed fields)
-- [ ] Richer `todo`, `hold-that-thought` and `bucket` renderers; type editors
-- [ ] Item detail view; archive, trash and restore in the UI
+- [ ] Richer `todo`, `hold-that-thought` and `bucket` renderers
+- [x] **Editing in the web UI (1.0.0-rc.2).** Tap a row in the inbox or a card on the canvas to open an item panel (full screen on phones; `#/item/<id>`, so back closes it). It has a form generated from the type's JSON Schema, tags, pin, links (add by searching, remove), and archive, delete (to trash) and restore, each with Undo. The inbox has *Last 7 days / All / Archived / Trash* tabs, title search, select mode for bulk archive, delete or restore, and *+ New* for typed items (a bucket, say). On the canvas, tapping a link offers to remove it, and Delete/Backspace trashes selected cards. API: `POST /api/v1/items`, `DELETE /api/v1/edges/{id}`, and `null` in a `PATCH` payload clears a field (docs/data-model.md § Editing). Clicked through with Playwright (desktop, and an iPhone 13 profile) against `cairn` and SurrealDB 4.0.1. Fixed on the way:
+  - concurrent writes could fail with SurrealDB's "Transaction conflict … can be retried" (seen when the checklist seed met a capture on a fresh database); `apply` now resends the batch, with a live test of 24 parallel batches
+  - Undo in a toast did nothing; the capture box could wipe text typed while the previous capture was still sending; tapping a to-do's text toggled it instead of opening it
+- [x] Item detail view; archive, trash and restore in the UI
 - [ ] Bulk plugin migration endpoint (`/api/v1/admin/migrate-type/{type}`)
 
 ## M3: Arrange it (canvas)

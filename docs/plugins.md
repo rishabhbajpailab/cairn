@@ -49,9 +49,11 @@ export default {
   card(el, item, ctx)   { /* compact; boards, lists, search results */ return { update(item) {}, destroy() {} } },
   node(el, item, ctx)   { /* canvas node */ },
   detail(el, item, ctx) { /* full read view */ },
-  editor(el, item, ctx) { /* form; call ctx.patch({...}) to save */ },
+  editor(el, item, ctx) { /* optional; see below */ },
 }
 ```
+**Editing.** Leave `editor` out unless the type needs something a form can't do. Without one, the web app's item panel builds a form from the type's `schema.json` (text, multi-line text for `notes`/`context`/`description`, numbers, booleans, enums, date-times in the browser's zone with a Clear button, and JSON for nested objects). It saves only the fields you changed, and clears an emptied optional field with `null`. If you do write an `editor`, call `ctx.patch({...})` to save, and pass `null` for a field to clear it. Card and node renderers should keep their own controls small (a checkbox, say): a tap anywhere else on a card or row opens the item, and taps on `input`, `button`, `a`, `label`, `select` and `textarea` are left to the renderer.
+
 `ctx` gives you `patch(partial)`, `action(name)`, `link(toId, kind)`, `navigate(id)` and `theme` (`'light'` or `'dark'`, following the theme the user picked in the web app, which may differ from the OS setting). Style with the CSS custom properties `--fg`, `--muted`, `--line`, `--accent` and `--accent2` rather than fixed colours, so renderers follow the theme. Any renderer you leave out falls back to a generic JSON renderer.
 
 Plugins are trusted code and are **not sandboxed** (single user, your own repo). Revisit this if plugins ever come from anyone else.

@@ -1,5 +1,5 @@
 // Minimal renderers for `task-run`. Replace with richer ones as the UI grows (ADR 0006).
-// Missing renderers (e.g. editor) fall back to the generic JSON renderer in web/.
+// No `editor`: runs are written by the scheduler only, and the web app shows them read-only.
 
 function render(root, item) {
   root.replaceChildren();

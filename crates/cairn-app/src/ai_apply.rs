@@ -90,7 +90,15 @@ fn triage(output: &Value, ctx: &ApplyCtx<'_>) -> Proposal {
         // TODO(M5): type change + bucket `contains` edge (needs payload re-validation).
         p.ops.push(Op::new(
             ctx.actor.clone(),
-            OpKind::ItemPatch { id, title: None, payload: None, tags: Some(tags), pinned: None, idx: None },
+            OpKind::ItemPatch {
+                id,
+                title: None,
+                payload: None,
+                tags: Some(tags),
+                pinned: None,
+                idx: None,
+                unset: vec![],
+            },
         ));
     }
     p

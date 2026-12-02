@@ -4,11 +4,12 @@
 use crate::auth::Scope;
 use crate::error::ApiError;
 use crate::ingest;
+use crate::items;
 use crate::items::{notify_change, patch_payload};
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use cairn_domain::{Actor, Edge, EdgeKind, Id, Item, Lifecycle, Op, OpKind, Query};
 use chrono::Utc;
@@ -31,11 +32,13 @@ pub fn router() -> Router<AppState> {
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/v1/capture", post(ingest::capture_handler))
         .route("/ingest/webhook/{source}", post(ingest::webhook_handler))
+        .route("/api/v1/items", post(create_item))
         .route("/api/v1/items/{id}", get(get_item).patch(patch_item))
         .route("/api/v1/items/{id}/lifecycle", post(set_lifecycle))
         .route("/api/v1/items/{id}/edges", get(item_edges))
         .route("/api/v1/query", post(query))
         .route("/api/v1/edges", post(create_edge))
+        .route("/api/v1/edges/{id}", delete(delete_edge))
         .route("/api/v1/types", get(list_types))
         .route("/api/v1/tasks/{id}/dry-run", post(dry_run))
         .route("/api/v1/onboarding", post(seed_onboarding))
@@ -56,6 +59,28 @@ async fn get_item(
     st.store.get_item(id).await?.map(Json).ok_or_else(|| ApiError::not_found(id))
 }
 
+#[derive(Deserialize)]
+struct CreateBody {
+    #[serde(rename = "type")]
+    item_type: String,
+    payload: Map<String, Value>,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+/// Create an item from a full, typed payload (the web UI's "New" form). Captures stay the
+/// way in for free text; this is for when the type is already known.
+async fn create_item(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CreateBody>,
+) -> Result<(StatusCode, Json<Item>), ApiError> {
+    st.tokens.check(&headers, Scope::Write)?;
+    let item = items::create_item(&st, Actor::User, &body.item_type, body.payload, body.tags).await?;
+    Ok((StatusCode::CREATED, Json(item)))
+}
+
+/// `payload` is a shallow merge; `null` clears an optional field.
 #[derive(Deserialize)]
 struct PatchBody {
     title: Option<String>,
@@ -80,7 +105,15 @@ async fn patch_item(
         st.store
             .apply(vec![Op::new(
                 Actor::User,
-                OpKind::ItemPatch { id, title: body.title, payload: None, tags, pinned: body.pinned, idx: None },
+                OpKind::ItemPatch {
+                    id,
+                    title: body.title,
+                    payload: None,
+                    tags,
+                    pinned: body.pinned,
+                    idx: None,
+                    unset: vec![],
+                },
             )])
             .await?;
     }
@@ -148,6 +181,18 @@ async fn create_edge(
     Ok((StatusCode::CREATED, Json(edge)))
 }
 
+async fn delete_edge(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    st.tokens.check(&headers, Scope::Write)?;
+    let id = parse_id(&id)?;
+    st.store.apply(vec![Op::new(Actor::User, OpKind::EdgeDelete { id })]).await?;
+    notify_change(&st, "edge.deleted", id, "").await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn list_types(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     st.tokens.check(&headers, Scope::Read)?;
     let types: Vec<Value> = st
@@ -163,6 +208,10 @@ async fn list_types(State(st): State<AppState>, headers: HeaderMap) -> Result<Js
                 "index": t.manifest.index,
                 "actions": t.manifest.actions,
                 "views": t.manifest.views.as_ref().map(|v| format!("/plugins/types/{}/{v}", t.manifest.name)),
+                // Served next to views.js (web/scripts/copy-plugins.mjs); drives the generic editor.
+                "schema": format!("/plugins/types/{}/schema.json", t.manifest.name),
+                "creatable": !items::NOT_USER_CREATABLE.contains(&t.manifest.name.as_str()),
+                "title_from": t.manifest.title_from,
             })
         })
         .collect();
@@ -291,5 +340,140 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["idx"]["state"], "cancelled", "idx follows payload");
         assert!(h.scheduler.0.load(std::sync::atomic::Ordering::SeqCst) > before);
+    }
+
+    fn json_req(method: &str, uri: &str, body: &str) -> Request<Body> {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("authorization", "Bearer ui")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn create_edit_clear_and_trash_an_item_from_the_ui() {
+        let h = harness();
+        let app = router().with_state(h.state.clone());
+
+        let (status, body) = call(
+            app.clone(),
+            json_req(
+                "POST",
+                "/api/v1/items",
+                r#"{"type":"todo","payload":{"text":"Pay rent","due":"2030-01-01T09:00:00Z","priority":2},"tags":["Home","home"," "]}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["title"], "Pay rent");
+        assert_eq!(body["tags"], json!(["home"]), "normalized, deduped, blanks dropped");
+        assert_eq!(body["source"]["kind"], "ui");
+        assert!(body["idx"]["due"].is_string());
+        let id = body["id"].as_str().unwrap().to_string();
+        assert_eq!(h.hub.0.lock().unwrap().last().map(|e| e.kind.clone()), Some("item.created".into()));
+
+        // null clears an optional field, from payload and idx alike
+        let (status, body) = call(
+            app.clone(),
+            json_req("PATCH", &format!("/api/v1/items/{id}"), r#"{"payload":{"due":null,"text":"Pay the rent"}}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["payload"].get("due").is_none(), "{body}");
+        assert!(body["idx"].get("due").is_none(), "{body}");
+        assert_eq!(body["idx"]["priority"], 2);
+        assert_eq!(body["title"], "Pay the rent");
+        let stored = h.state.store.get_item(id.parse().unwrap()).await.unwrap().unwrap();
+        assert!(!stored.payload.contains_key("due") && !stored.idx.contains_key("due"));
+
+        // a required field can't be cleared
+        let (status, body) =
+            call(app.clone(), json_req("PATCH", &format!("/api/v1/items/{id}"), r#"{"payload":{"text":null}}"#)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["error"]["code"], "invalid_payload");
+
+        // "delete" in the UI is a move to trash, and restorable
+        let (status, _) =
+            call(app.clone(), json_req("POST", &format!("/api/v1/items/{id}/lifecycle"), r#"{"to":"trashed"}"#)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, listed) = call(app.clone(), json_req("POST", "/api/v1/query", r#"{"lifecycle":["trashed"]}"#)).await;
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        let (_, active) = call(app, json_req("POST", "/api/v1/query", "{}")).await;
+        assert!(active.as_array().unwrap().is_empty(), "trashed items leave default views");
+    }
+
+    #[tokio::test]
+    async fn create_rejects_bad_payloads_and_scheduler_only_types() {
+        let h = harness();
+        let app = router().with_state(h.state.clone());
+        for (body, code) in [
+            (r#"{"type":"todo","payload":{"text":""}}"#, "invalid_payload"),
+            (r#"{"type":"todo","payload":{"text":"x","colour":"red"}}"#, "invalid_payload"),
+            (r#"{"type":"nope","payload":{}}"#, "unknown_type"),
+            (r#"{"type":"task-run","payload":{}}"#, "not_creatable"),
+            (r#"{"type":"task","payload":{}}"#, "not_creatable"),
+        ] {
+            let (status, got) = call(app.clone(), json_req("POST", "/api/v1/items", body)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {got}");
+            assert_eq!(got["error"]["code"], code, "{body}");
+        }
+        let req = Request::post("/api/v1/items")
+            .header("authorization", "Bearer cap")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"type":"todo","payload":{"text":"x"}}"#))
+            .unwrap();
+        assert_eq!(call(app, req).await.0, StatusCode::FORBIDDEN, "capture tokens only capture");
+        assert!(h.state.store.query_items(&Query::default(), Utc::now()).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn unlink_deletes_the_edge_and_404s_when_gone() {
+        let h = harness();
+        let app = router().with_state(h.state.clone());
+        let mut ids = vec![];
+        for text in ["a", "b"] {
+            let (_, body) = call(
+                app.clone(),
+                json_req(
+                    "POST",
+                    "/api/v1/items",
+                    &format!(r#"{{"type":"hold-that-thought","payload":{{"text":"{text}"}}}}"#),
+                ),
+            )
+            .await;
+            ids.push(body["id"].as_str().unwrap().to_string());
+        }
+        let (status, edge) = call(
+            app.clone(),
+            json_req(
+                "POST",
+                "/api/v1/edges",
+                &format!(r#"{{"from":"{}","to":"{}","kind":"relates"}}"#, ids[0], ids[1]),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let eid = edge["id"].as_str().unwrap();
+
+        let (status, _) = call(app.clone(), json_req("DELETE", &format!("/api/v1/edges/{eid}"), "")).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, edges) = call(app.clone(), json_req("GET", &format!("/api/v1/items/{}/edges", ids[0]), "")).await;
+        assert!(edges.as_array().unwrap().is_empty());
+        let (status, body) = call(app, json_req("DELETE", &format!("/api/v1/edges/{eid}"), "")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+
+    #[tokio::test]
+    async fn types_advertise_schema_and_creatable() {
+        let h = harness();
+        let app = router().with_state(h.state);
+        let (_, body) = call(app, json_req("GET", "/api/v1/types", "")).await;
+        let types = body["types"].as_array().unwrap();
+        let get = |n: &str| types.iter().find(|t| t["name"] == n).unwrap().clone();
+        assert_eq!(get("todo")["schema"], "/plugins/types/todo/schema.json");
+        assert_eq!(get("todo")["creatable"], true);
+        assert_eq!(get("task-run")["creatable"], false);
     }
 }
