@@ -25,7 +25,7 @@ Decisions the author made on 2026-11-29:
 
 ## Consequences
 
-- Each Surreal call now crosses a WAN link. The 30-second request limit on the Surreal transport (`hosts/server`) stays. Invariant 1 is unaffected: captures are committed to the SQLite spool before any Surreal call, and the consumer retries while the host or the tailnet is down (already tried with SurrealDB stopped; not yet across two machines).
+- Each Surreal call now crosses a WAN link. The 30-second request limit on the Surreal transport (`hosts/server`) stays. Invariant 1 is unaffected: captures are committed to the SQLite spool before any Surreal call, and the consumer retries while the host or the tailnet is down (tried with SurrealDB stopped on one machine; across the two machines, only normal running and restarts of `cairn` so far, from 1 Dec 2026).
 - The VPS depends on Tailscale for the database. If Tailscale on the host stops, captures spool up, nothing is lost, and the API's reads fail until it's back.
 - `extra_hosts: host.docker.internal` stays, only for a SurrealDB on the same host (standalone).
 - The old `eoc-cairn-index` network and EoC's `index` volume are left for the operator to remove after the move. The volume holds the last copy of Cairn's data that isn't in a bucket until the restore on the new host has been checked.
