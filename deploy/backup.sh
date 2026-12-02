@@ -1,7 +1,8 @@
 #!/bin/sh
 # Back up Cairn's namespace from the SurrealDB database host, over the tailnet, and upload it
-# to S3 or R2 (docs/deploy.md, "Backups"; ADR 0016). Weekly from the host's crontab, e.g. Sundays at 03:17:
-#   17 3 * * 0  cd ~/cairn && sh deploy/backup.sh >> backups/backup.log 2>&1
+# to S3 or R2 (docs/deploy.md, "Backups"; ADR 0016). Nightly from a systemd timer (docs/deploy.md,
+# "Backups"); with cron instead:
+#   17 3 * * *  cd ~/cairn && sh deploy/backup.sh >> backups/backup.log 2>&1
 #
 #   sh deploy/backup.sh               export, check, compress, upload, prune local copies
 #   sh deploy/backup.sh --no-upload   the same without the upload (`make vps-backup`)

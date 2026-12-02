@@ -17,7 +17,7 @@ hosts/server               binary `cairn` (VPS): axum/tokio glue, SQLite spool +
 hosts/gateway              binary `cairn-gateway` (VPS): gateway routes over a SQLite ledger; only spend credential
 workers/api, workers/gateway  legacy Cloudflare Workers glue (ADR 0008, superseded by 0014)
 Dockerfile, compose.yaml   VPS images (targets `cairn`, `gateway`) and services (cairn-sign-in, cairn, cairn-gateway)
-deploy/                    env examples, sign-in.cfg (oauth2-proxy), surreal-init.surql (on the database host), backup.sh (weekly → S3/R2)
+deploy/                    env examples, sign-in.cfg (oauth2-proxy), surreal-init.surql (on the database host), backup.sh (nightly → S3/R2)
 plugins/types/*            type plugins (plugin.json, schema.json, views.js)
 plugins/ai/*               AI capabilities (plugin.json, prompt.md, output.schema.json)
 schema/*.surql             SurrealDB schema, applied in order via POST /api/v1/admin/migrate
@@ -34,7 +34,7 @@ make test           # cargo test --workspace (native; no Cloudflare or DB needed
 make test-live      # SurrealHttpStore against a real SurrealDB (default: local `make db`)
 make db | make db-init | make run-gateway | make run-server | make web   # native local dev, see docs/deploy.md
 make vps-up | make vps-migrate | make vps-logs                          # on the VPS: pulls GHCR images CI pushes on a vX.Y.Z tag (vps-build builds locally)
-make vps-backup | make vps-backup-upload                                # deploy/backup.sh: local copy | + upload (weekly cron)
+make vps-backup | make vps-backup-upload                                # deploy/backup.sh: local copy | + upload (nightly timer)
 make build-workers  # legacy: worker-build --release for both Workers (needs the wasm32 target)
 make coldstart      # CPU cost of a cold plugin-registry load, as wasm under Node
 make migrate TOKEN=<admin token> [API=https://…]   # or `cairn migrate` inside the container

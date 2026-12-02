@@ -119,7 +119,7 @@ In the commands below, `$COMPOSE` means `docker compose -f compose.yaml -f compo
   - `$COMPOSE exec cairn cairn spool status` shows `{pending, dead}`.
   - `pending` should be near zero. It grows while SurrealDB is down and drains on its own when it's back.
   - `dead` rows ran out of retries (10 for captures, 3 for task firings) and are kept. Fix the cause, then run `$COMPOSE exec cairn cairn spool retry-dead`.
-- **Backups, weekly, to S3 or R2** (ADR 0015). Cairn's namespace is the one thing here that can't be rebuilt: EoC's index is disposable by design (EoC refills its own part from the book), but Cairn's part isn't.
+- **Backups, nightly, to S3 or R2** (ADR 0015, amended). On the VPS: the R2 bucket `cairn-backup`, which holds only Cairn's backups. Cairn's namespace is the one thing here that can't be rebuilt: EoC's index is disposable by design (EoC refills its own part from the book), but Cairn's part isn't.
   1. Make a **private bucket** of its own, with a key scoped to it: in R2, an "Object Read & Write" token for that bucket; in S3, an IAM user allowed only `s3:PutObject` on `<bucket>/cairn/*`. Add a lifecycle rule that deletes objects after about 180 days.
   2. `cp deploy/backup.env.example deploy/backup.env`, fill it in, and `chmod 600` it.
   3. Try it once with `make vps-backup-upload`. It runs `deploy/backup.sh`, which:
@@ -129,11 +129,22 @@ In the commands below, `$COMPOSE` means `docker compose -f compose.yaml -f compo
      - deletes local copies older than 35 days.
 
      It fails, and uploads nothing, if the export fails or looks empty, for example when the database host or the tailnet is down. `SURREAL_IMAGE=…` to match a different host version.
-  4. Add it to the host's crontab (`crontab -e`), for example Sundays at 03:17:
+  4. Run it nightly. The VPS (Amazon Linux) has no cron, so use a systemd timer, as root:
+     ```ini
+     # /etc/systemd/system/cairn-backup.service
+     [Service]
+     Type=oneshot
+     WorkingDirectory=/srv/cairn
+     ExecStart=/bin/sh deploy/backup.sh
+
+     # /etc/systemd/system/cairn-backup.timer
+     [Timer]
+     OnCalendar=*-*-* 02:17:00 America/Los_Angeles
+     Persistent=true
+     [Install]
+     WantedBy=timers.target
      ```
-     17 3 * * 0  cd ~/cairn && sh deploy/backup.sh >> backups/backup.log 2>&1
-     ```
-     Check `backups/backup.log` now and then. The cron line gives no other sign of a failure.
+     `sudo systemctl daemon-reload && sudo systemctl enable --now cairn-backup.timer`, then `journalctl -u cairn-backup` shows each night's result. With cron instead: `17 3 * * *  cd ~/cairn && sh deploy/backup.sh >> backups/backup.log 2>&1`.
   - `make vps-backup` makes a local copy only, for example before an upgrade.
   - Not in the backup: the spool volume (normally empty) and the ledger volume (spend history). The VPS provider's server snapshots cover those.
 - **Restoring Cairn's namespace** (it must be empty: a fresh server, or after `REMOVE DATABASE main` in namespace `cairn` as root):
