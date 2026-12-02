@@ -4,7 +4,8 @@
   import { api } from '../api';
   import { types } from '../plugins';
   import { openItem } from '../route.svelte';
-  import { FieldError, compact, fields as loadFields, fromDraft, toDraft, type Draft, type Field } from '../schema';
+  import { FieldError, compact, finish, form as loadForm, fromDraft, toDraft, type Draft, type Field } from '../schema';
+  import type { FormHooks } from '../plugin-api';
   import type { TypeInfo } from '../types';
   import ItemForm from './ItemForm.svelte';
 
@@ -13,6 +14,7 @@
   let typeList = $state<TypeInfo[]>([]);
   let typeName = $state('todo');
   let fieldList = $state<Field[]>([]);
+  let hooks: FormHooks = {};
   let draft = $state<Draft>({});
   let tags = $state('');
   let error = $state('');
@@ -30,9 +32,11 @@
 
   $effect(() => {
     const t = typeName;
-    loadFields(t).then((fs) => {
+    loadForm(t).then((f) => {
       if (t !== typeName) return;
+      const fs = f.fields;
       fieldList = fs;
+      hooks = f.hooks;
       // Start from schema defaults; keep anything already typed into a field of the same name.
       const fresh = toDraft(fs, Object.fromEntries(fs.filter((f) => f.default !== undefined).map((f) => [f.key, f.default])));
       for (const f of fs) if (f.kind === 'text' && draft[f.key]) fresh[f.key] = draft[f.key];
@@ -48,7 +52,9 @@
     errorField = '';
     let payload: Record<string, unknown>;
     try {
-      payload = compact(fromDraft(fieldList, draft));
+      // New items always use the base form (plus the plugin's `form` tweaks): an `editor`
+      // renderer needs an existing item.
+      payload = compact(finish(hooks, null, compact(fromDraft(fieldList, draft))));
     } catch (err) {
       if (err instanceof FieldError) {
         error = err.message;

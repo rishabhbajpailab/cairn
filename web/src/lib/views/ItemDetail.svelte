@@ -8,7 +8,8 @@
   import { subscribe } from '../live';
   import { hasRenderer, types } from '../plugins';
   import { closeItem, openItem } from '../route.svelte';
-  import { FieldError, changes, fields as loadFields, isDirty, toDraft, type Draft, type Field } from '../schema';
+  import { FieldError, changes, finish, form as loadForm, isDirty, toDraft, type Draft, type Field } from '../schema';
+  import type { FormHooks } from '../plugin-api';
   import { toast, toastError } from '../toast.svelte';
   import { EDGE_KINDS, type Edge, type Item, type TypeInfo } from '../types';
   import ItemForm from './ItemForm.svelte';
@@ -22,6 +23,7 @@
   let item = $state<Item | null>(null);
   let info = $state<TypeInfo | undefined>();
   let fieldList = $state<Field[]>([]);
+  let hooks: FormHooks = {};
   let pluginEditor = $state(false);
   let initial = $state<Draft>({});
   let draft = $state<Draft>({});
@@ -47,9 +49,12 @@
     try {
       const next = await api.item(target);
       if (target !== id) return;
-      const [typeMap, fs, own] = await Promise.all([types(), loadFields(next.type), hasRenderer(next.type, 'editor')]);
+      // Payload editing, least to most custom: the base form from schema.json, the plugin's
+      // `form` tweaks to it, or the plugin's own `editor` in its place (lib/plugin-api.ts).
+      const [typeMap, f, own] = await Promise.all([types(), loadForm(next.type), hasRenderer(next.type, 'editor')]);
       info = typeMap.get(next.type);
-      fieldList = fs;
+      fieldList = f.fields;
+      hooks = f.hooks;
       pluginEditor = own;
       setItem(next, true);
       await loadEdges(target);
@@ -108,7 +113,7 @@
     errorField = '';
     let patch: Record<string, unknown>;
     try {
-      patch = changes(fieldList, initial, draft);
+      patch = finish(hooks, item, changes(fieldList, initial, draft));
     } catch (err) {
       if (err instanceof FieldError) {
         formError = err.message;

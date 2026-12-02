@@ -158,7 +158,9 @@ label.check { display: inline-flex; gap: 0.5rem; align-items: center; cursor: po
 .field { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; grid-column: 1 / -1; }
 .field.half { grid-column: auto; justify-content: flex-end; }
 .field.invalid input, .field.invalid textarea, .field.invalid select { border-color: #dc2626; }
-.field > label { font-size: 0.85rem; color: var(--muted); }
+.field > label, .field-label { font-size: 0.85rem; color: var(--muted); }
+.custom-field { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.custom-field input:not([type='checkbox']), .custom-field select { padding: 0.5rem 0.6rem; font: inherit; flex: 1 1 12rem; min-width: 0; }
 .field small { font-size: 0.75rem; }
 .field .req { color: #dc2626; }
 .field input:not([type='checkbox']):not([type='color']), .field select, .field textarea { width: 100%; box-sizing: border-box; padding: 0.5rem 0.6rem; font: inherit; }

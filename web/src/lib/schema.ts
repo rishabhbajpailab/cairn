@@ -1,7 +1,9 @@
 // Turns a type plugin's payload JSON Schema (plugins/types/*/schema.json) into form fields
 // for the generic editor. The server validates every write against the same schema, so this
 // only has to be good enough to build a sensible form; it never decides what's valid.
-import { types } from './plugins';
+import type { FieldRenderer, FormHooks } from './plugin-api';
+import { formHooks, types } from './plugins';
+import type { Item } from './types';
 
 type JsonSchema = {
   type?: string | string[];
@@ -15,7 +17,8 @@ type JsonSchema = {
   required?: string[];
 };
 
-export type FieldKind = 'text' | 'longtext' | 'bool' | 'int' | 'number' | 'enum' | 'datetime' | 'color' | 'json';
+/** `custom`: the plugin renders the input itself (`form.fields[key].render`). */
+export type FieldKind = 'text' | 'longtext' | 'bool' | 'int' | 'number' | 'enum' | 'datetime' | 'color' | 'json' | 'custom';
 
 export interface Field {
   key: string;
@@ -27,28 +30,60 @@ export interface Field {
   max?: number;
   help?: string;
   default?: unknown;
+  render?: FieldRenderer;
+}
+
+/** The payload form for a type: the base form from its schema, with the plugin's tweaks. */
+export interface Form {
+  fields: Field[];
+  hooks: FormHooks;
 }
 
 /** Free-text fields that read better as a multi-line box. */
 const LONG = new Set(['notes', 'context', 'description', 'body', 'summary']);
 
-const cache = new Map<string, Promise<Field[]>>();
+const cache = new Map<string, Promise<Form>>();
 
-export function fields(typeName: string): Promise<Field[]> {
+export function form(typeName: string): Promise<Form> {
   if (!cache.has(typeName)) cache.set(typeName, load(typeName));
   return cache.get(typeName)!;
 }
 
-async function load(typeName: string): Promise<Field[]> {
-  const info = (await types()).get(typeName);
-  if (!info?.schema) return [];
-  try {
-    const res = await fetch(info.schema);
-    if (!res.ok) return [];
-    return fromSchema((await res.json()) as JsonSchema, info.title_from);
-  } catch {
-    return [];
+async function load(typeName: string): Promise<Form> {
+  const [info, hooks] = await Promise.all([types().then((m) => m.get(typeName)), formHooks(typeName)]);
+  let base: Field[] = [];
+  if (info?.schema) {
+    try {
+      const res = await fetch(info.schema);
+      if (res.ok) base = fromSchema((await res.json()) as JsonSchema, info.title_from);
+    } catch {
+      /* no schema: an empty form; the server still validates */
+    }
   }
+  return { fields: withOverrides(base, hooks), hooks };
+}
+
+/** Apply a plugin's `form.fields` and `form.order` to the base fields. */
+export function withOverrides(base: Field[], hooks: FormHooks): Field[] {
+  const o = hooks.fields ?? {};
+  const out = base
+    .filter((f) => !o[f.key]?.hidden)
+    .map((f) => {
+      const x = o[f.key];
+      if (!x) return f;
+      return {
+        ...f,
+        label: x.label ?? f.label,
+        help: x.help ?? f.help,
+        ...(x.render ? { kind: 'custom' as const, render: x.render } : {}),
+      };
+    });
+  const order = hooks.order ?? [];
+  const rank = (f: Field) => {
+    const i = order.indexOf(f.key);
+    return i < 0 ? order.length : i;
+  };
+  return out.map((f, i) => [f, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([f]) => f);
 }
 
 export function fromSchema(schema: JsonSchema, titleFrom?: string): Field[] {
@@ -100,6 +135,7 @@ export function toDraft(fs: Field[], payload: Record<string, unknown>): Draft {
     else if (v === undefined || v === null) d[f.key] = '';
     else if (f.kind === 'datetime') d[f.key] = toLocalInput(String(v));
     else if (f.kind === 'json') d[f.key] = JSON.stringify(v, null, 2);
+    else if (f.kind === 'custom') d[f.key] = JSON.stringify(v);
     else d[f.key] = String(v);
   }
   return d;
@@ -147,6 +183,9 @@ export function fromDraft(fs: Field[], d: Draft): Record<string, unknown> {
         out[f.key] = t.toISOString();
         break;
       }
+      case 'custom':
+        out[f.key] = JSON.parse(s);
+        break;
       case 'json':
         try {
           out[f.key] = JSON.parse(s);
@@ -170,6 +209,23 @@ export function changes(fs: Field[], initial: Draft, current: Draft): Record<str
 
 export function isDirty(initial: Draft, current: Draft): boolean {
   return Object.keys(current).some((k) => initial[k] !== current[k]);
+}
+
+/** Run the plugin's `validate` and `beforeSave` on a change set (an edit's changed keys, or
+ *  a create's full payload). Throws FieldError when invalid; returns what to send. */
+export function finish(hooks: FormHooks, item: Item | null, changeSet: Record<string, unknown>): Record<string, unknown> {
+  const payload: Record<string, unknown> = { ...(item?.payload ?? {}) };
+  for (const [k, v] of Object.entries(changeSet)) {
+    if (v === null) delete payload[k];
+    else payload[k] = v;
+  }
+  const result = hooks.validate?.(payload, item);
+  if (typeof result === 'string' && result) throw new FieldError('', result);
+  if (result && typeof result === 'object') {
+    const [field, message] = Object.entries(result).find(([, m]) => m) ?? [];
+    if (field && message) throw new FieldError(field, message);
+  }
+  return hooks.beforeSave ? hooks.beforeSave({ ...changeSet }, { payload, item }) : changeSet;
 }
 
 /** For a create: drop the cleared (null) fields entirely. */

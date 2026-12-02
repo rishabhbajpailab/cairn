@@ -14,6 +14,22 @@
   /** Short inputs sit two to a row on wide screens. */
   const HALF = new Set(['bool', 'int', 'number', 'enum', 'datetime', 'color']);
 
+  // A plugin-rendered field (`form.fields[key].render`). The draft holds its value as JSON
+  // ('' when unset), so dirty-checking and saving work like any other field.
+  const parse = (s: string | boolean) => (typeof s === 'string' && s !== '' ? JSON.parse(s) : undefined);
+  function custom(el: HTMLElement, args: { f: Field; value: string | boolean; readonly: boolean }) {
+    const { f } = args;
+    const set = (v: unknown) => (draft[f.key] = v === undefined || v === null ? '' : JSON.stringify(v));
+    const m = f.render!(el, { key: f.key, label: f.label, required: f.required, value: parse(args.value), readonly: args.readonly, set });
+    return {
+      update(next: typeof args) {
+        if (next.value !== args.value) m.update(parse(next.value));
+        args = next;
+      },
+      destroy: () => m.destroy(),
+    };
+  }
+
   function grow(el: HTMLTextAreaElement) {
     const fit = () => {
       el.style.height = 'auto';
@@ -34,10 +50,16 @@
           {f.label}
         </label>
       {:else}
-        <label for={id(f.key)}>
-          {f.label}{#if f.required}<span class="req" aria-hidden="true"> *</span>{/if}
-        </label>
-        {#if f.kind === 'enum'}
+        {#if f.kind === 'custom'}
+          <span class="field-label">{f.label}{#if f.required}<span class="req" aria-hidden="true"> *</span>{/if}</span>
+        {:else}
+          <label for={id(f.key)}>
+            {f.label}{#if f.required}<span class="req" aria-hidden="true"> *</span>{/if}
+          </label>
+        {/if}
+        {#if f.kind === 'custom'}
+          <div class="custom-field" id={id(f.key)} use:custom={{ f, value: draft[f.key], readonly }}></div>
+        {:else if f.kind === 'enum'}
           <select id={id(f.key)} bind:value={draft[f.key]} disabled={readonly} required={f.required}>
             {#if !f.required}<option value="">—</option>{/if}
             {#each f.options ?? [] as o}<option value={o}>{o}</option>{/each}
