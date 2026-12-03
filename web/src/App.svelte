@@ -2,7 +2,7 @@
   import { ApiError, api, clearToken, getToken, setToken } from './lib/api';
   import Backdrop from './lib/backdrop/Backdrop.svelte';
   import { appearance, applyCss, palette, save } from './lib/theme.svelte';
-  import { closeItem, go, route, startRouting } from './lib/route.svelte';
+  import { closeItem, closeTo, go, route, startRouting } from './lib/route.svelte';
   import { dismiss, toasts, type Toast } from './lib/toast.svelte';
   import Appearance from './lib/views/Appearance.svelte';
   import Canvas from './lib/views/Canvas.svelte';
@@ -49,7 +49,7 @@
   });
 
   function signOut() {
-    closeItem();
+    closeTo(-1);
     clearToken();
     hasToken = false;
   }
@@ -62,7 +62,7 @@
 
   // No page scroll behind an open item (the sheet scrolls itself).
   $effect(() => {
-    document.documentElement.classList.toggle('sheet-open', hasToken && !!route.item);
+    document.documentElement.classList.toggle('sheet-open', hasToken && route.stack.length > 0);
   });
 </script>
 
@@ -124,8 +124,12 @@
   {/if}
 </main>
 
-{#if hasToken && route.item}
-  {#key route.item}<ItemDetail id={route.item} />{/key}
+{#if hasToken && route.stack.length}
+  <!-- Light on purpose: the background effect should stay visible behind the glass. -->
+  <div class="scrim" onclick={closeItem} aria-hidden="true"></div>
+  {#each route.stack as id, i (id)}
+    <ItemDetail {id} depth={i} count={route.stack.length} />
+  {/each}
 {/if}
 
 {#if toasts.current}

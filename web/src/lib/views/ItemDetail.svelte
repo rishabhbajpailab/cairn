@@ -1,13 +1,15 @@
 <script lang="ts">
   // Item detail and editing: payload (schema-driven form or the plugin's own `editor`), tags,
-  // pin, links, and lifecycle (archive, trash, restore). A side panel on wide screens and a
-  // full-screen sheet on phones. Live: refetches when the hub reports a change to this item.
+  // pin, links, and lifecycle (archive, trash, restore). One glass window in the stack
+  // (lib/route.svelte.ts): following a link opens the next window on top, and the windows
+  // behind step back, still visible; tapping one returns to it. Live: refetches when the hub
+  // reports a change to this item.
   import { tick } from 'svelte';
   import { setLifecycle } from '../actions';
   import { ApiError, api } from '../api';
   import { subscribe } from '../live';
   import { hasRenderer, types } from '../plugins';
-  import { closeItem, openItem } from '../route.svelte';
+  import { closeItem, closeTo, guardUnsaved, openItem } from '../route.svelte';
   import { FieldError, changes, finish, form as loadForm, isDirty, toDraft, type Draft, type Field } from '../schema';
   import type { FormHooks } from '../plugin-api';
   import { toast, toastError } from '../toast.svelte';
@@ -15,7 +17,14 @@
   import ItemForm from './ItemForm.svelte';
   import ItemView from './ItemView.svelte';
 
-  let { id }: { id: string } = $props();
+  /** `depth`: 0 for the bottom window; `count`: windows open in all. */
+  let { id, depth = 0, count = 1 }: { id: string; depth?: number; count?: number } = $props();
+  const above = $derived(count - 1 - depth);
+  const top = $derived(above === 0);
+  /** Only the top few windows fan out; deeper ones wait, hidden, at the back. */
+  const SHOWN = 4;
+  const shown = $derived(Math.min(count, SHOWN));
+  const slot = $derived(Math.max(0, depth - (count - shown)));
 
   /** Written only by the scheduler: shown, never edited. */
   const READ_ONLY = new Set(['task-run']);
@@ -244,13 +253,15 @@
     return o.title || o.type;
   }
 
-  // ── closing ──
+  // ── closing (the router asks before discarding unsaved edits) ──
+  $effect(() => guardUnsaved(id, () => dirty));
+
   function requestClose() {
-    if (dirty && !confirm('Discard unsaved changes?')) return;
     closeItem();
   }
 
   function onKey(e: KeyboardEvent) {
+    if (!top) return;
     if (e.key === 'Escape' && !e.defaultPrevented) {
       e.preventDefault();
       if (linking) linking = false;
@@ -266,15 +277,15 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="scrim" onclick={requestClose} aria-hidden="true"></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+<div class="window" class:top class:buried={above >= SHOWN} style:--depth={depth} style:--above={above} style:--slot={slot} style:--shown={shown}>
+<div class="sheet" role="dialog" aria-modal={top} aria-labelledby={`detail-title-${id}`} inert={!top}>
   <header class="sheet-head">
     <button bind:this={closeBtn} class="icon" onclick={requestClose} aria-label="Close" title="Close (Esc)">
       <span aria-hidden="true">✕</span>
     </button>
     <div class="sheet-title">
       <span class="badge">{info?.title ?? item?.type ?? ''}</span>
-      <h2 id="detail-title">{item?.title || (loadError ? 'Not found' : 'Loading…')}</h2>
+      <h2 id={`detail-title-${id}`}>{item?.title || (loadError ? 'Not found' : 'Loading…')}</h2>
     </div>
     {#if item}
       <button
@@ -421,5 +432,9 @@
         <button class="danger" onclick={() => lifecycle('trashed')} title="Moves it to the trash; you can undo or restore it">Delete</button>
       {/if}
     </footer>
+  {/if}
+</div>
+  {#if !top}
+    <button class="window-cover" onclick={() => closeTo(depth)} aria-label={`Back to ${item?.title || 'this item'}`} title="Back to this item"></button>
   {/if}
 </div>
