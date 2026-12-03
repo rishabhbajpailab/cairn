@@ -49,9 +49,32 @@ export default {
   card(el, item, ctx)   { /* compact; boards, lists, search results */ return { update(item) {}, destroy() {} } },
   node(el, item, ctx)   { /* canvas node */ },
   detail(el, item, ctx) { /* full read view */ },
-  editor(el, item, ctx) { /* form; call ctx.patch({...}) to save */ },
+  editor(el, item, ctx) { /* optional: replaces the payload form; see below */ },
+  form: { /* optional: tweaks to the base payload form; see below */ },
 }
 ```
+**Editing.** Every item's panel has two parts. The **base item part** (tags, pin, links, archive/delete/restore) belongs to the app and is the same for every type. The **payload part** is yours, at whichever of three levels you need:
+
+1. **Nothing.** The app's base form is generated from `schema.json`: a text box for strings (multi-line for `notes`, `context`, `description`), checkboxes, numbers, enum pickers, date-times in the browser's zone with a Clear button, and JSON for nested objects. It's typed rather than all-strings because the server validates against the same schema, so `"true"` or `"3"` would be refused. Most types need nothing more.
+2. **`form`: tweak the base form.** Relabel, hide or reorder fields, render a field yourself, and add logic. A custom field is a function `(el, { key, label, required, value, readonly, set }) => { update(value), destroy() }`; call `set(v)` on every change (`undefined` clears it). `validate(payload, item)` returns `{ field: message }` or one message to block the save. `beforeSave(changes, { payload, item })` returns what to send (an edit's changed keys, with `null` meaning clear; a create's full payload).
+3. **`editor`: replace the payload form** with your own renderer. Call `ctx.patch({...})` to save, with `null` to clear a field. Use this only when the form model doesn't fit, such as a drawing or a checklist editor. New items are still created with the base form plus your `form` tweaks, because an `editor` needs an existing item.
+
+```js
+// plugins/types/reminder/views.js (abridged)
+export default {
+  card, node, detail,
+  form: {
+    order: ['message', 'fire_at', 'state'],
+    fields: { fire_at: { label: 'When', render: whenField }, channel: { hidden: true } },
+    validate: (p) => p.state === 'pending' && new Date(p.fire_at) <= new Date() ? { fire_at: 'Needs a time in the future' } : null,
+    beforeSave: (changes, { item }) => (changes.fire_at && item?.payload.state === 'sent' ? { ...changes, state: 'pending' } : changes),
+  },
+}
+```
+The types are in `web/src/lib/plugin-api.ts` (`FormHooks`). The server stays the judge: the hooks shape what the UI sends, and every write is still validated against `schema.json`.
+
+Card and node renderers should keep their own controls small (a checkbox, say). A tap anywhere else on a card or row opens the item; taps on `input`, `button`, `a`, `label`, `select` and `textarea` are left to the renderer.
+
 `ctx` gives you `patch(partial)`, `action(name)`, `link(toId, kind)`, `navigate(id)` and `theme` (`'light'` or `'dark'`, following the theme the user picked in the web app, which may differ from the OS setting). Style with the CSS custom properties `--fg`, `--muted`, `--line`, `--accent` and `--accent2` rather than fixed colours, so renderers follow the theme. Any renderer you leave out falls back to a generic JSON renderer.
 
 Plugins are trusted code and are **not sandboxed** (single user, your own repo). Revisit this if plugins ever come from anyone else.

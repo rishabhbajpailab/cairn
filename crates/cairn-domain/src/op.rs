@@ -48,6 +48,10 @@ pub enum OpKind {
         /// Recomputed plugin index fields (set by the core whenever payload changes).
         #[serde(default)]
         idx: Option<Map<String, Value>>,
+        /// Top-level keys removed from both `payload` and `idx`, after the merge. The core
+        /// sets this when a patch clears an optional field (`null` in `PATCH /items/{id}`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unset: Vec<String>,
     },
     ItemLifecycle {
         id: Id,

@@ -1,5 +1,5 @@
 // Minimal renderers for `task`. Replace with richer ones as the UI grows (ADR 0006).
-// Missing renderers (e.g. editor) fall back to the generic JSON renderer in web/.
+// No `editor`: the web app edits the payload with a form built from schema.json.
 
 function render(root, item) {
   root.replaceChildren();

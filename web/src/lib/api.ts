@@ -69,10 +69,16 @@ export const api = {
   capture: (text: string) => call<{ capture_id: string; item_id: string | null; type: string | null }>('POST', '/api/v1/capture', text, 'text/plain'),
   query: (q: Query) => call<Item[]>('POST', '/api/v1/query', q),
   item: (id: string) => call<Item>('GET', `/api/v1/items/${id}`),
+  /** Shallow merge into the payload; a `null` value clears that field. */
   patch: (id: string, payload: Record<string, unknown>) => call<Item>('PATCH', `/api/v1/items/${id}`, { payload }),
+  update: (id: string, body: { payload?: Record<string, unknown>; tags?: string[]; pinned?: boolean }) =>
+    call<Item>('PATCH', `/api/v1/items/${id}`, body),
+  create: (type: string, payload: Record<string, unknown>, tags: string[] = []) =>
+    call<Item>('POST', '/api/v1/items', { type, payload, tags }),
   lifecycle: (id: string, to: 'active' | 'archived' | 'trashed') => call<void>('POST', `/api/v1/items/${id}/lifecycle`, { to }),
   edges: (id: string) => call<Edge[]>('GET', `/api/v1/items/${id}/edges`),
   link: (from: string, to: string, kind: string) => call<Edge>('POST', '/api/v1/edges', { from, to, kind }),
+  unlink: (edgeId: string) => call<void>('DELETE', `/api/v1/edges/${edgeId}`),
   types: () => call<{ types: TypeInfo[] }>('GET', '/api/v1/types'),
   /** Seed the "Getting started" checklist; a no-op if one was ever seeded. */
   onboard: () => call<{ created: boolean; bucket: string | null; steps: number }>('POST', '/api/v1/onboarding'),

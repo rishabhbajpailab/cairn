@@ -95,3 +95,212 @@ progress { appearance: none; height: 0.4rem; border: 0; border-radius: 999px; ba
 progress::-webkit-progress-bar { background: var(--line); }
 progress::-webkit-progress-value { background: var(--accent-fill); border-radius: 999px; }
 progress::-moz-progress-bar { background: var(--accent-fill); border-radius: 999px; }
+
+/* ── Editing: detail sheet, forms, lists (1.0.0-rc.2) ─────────────────────── */
+html.sheet-open { overflow: hidden; }
+button.danger { color: #dc2626; border-color: color-mix(in srgb, #dc2626 45%, var(--line)); }
+button.icon { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; border-radius: 999px; background: none; border: 1px solid transparent; color: var(--muted); font-size: 1.1rem; flex: none; }
+button.icon:hover { border-color: var(--line); color: var(--fg); }
+button.icon.small { width: 1.9rem; height: 1.9rem; font-size: 0.85rem; }
+button.icon.on { color: var(--accent2); }
+.small { font-size: 0.85rem; }
+
+/* Rows open their item */
+.row-link { cursor: pointer; border-radius: 6px; }
+.list li.row-link { padding: 0.6rem 0.4rem; align-items: center; flex-wrap: wrap; }
+.row-link:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.row-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.row-link.selected { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.row-link .item { min-width: 0; flex: 1 1 12rem; overflow-wrap: anywhere; }
+.row-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+:where(button).chev { color: var(--muted); font-size: 1.4rem; line-height: 1; margin-left: auto; padding: 0.2rem 0.6rem; border: 0; background: none; border-radius: 6px; }
+.chev:hover, .chev:focus-visible { color: var(--fg); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.pin { color: var(--accent2); }
+.pick { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--accent-fill); }
+
+.list-bar { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin: 1rem 0 0.5rem; }
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
+.segmented button { border: 0; border-radius: 0; padding: 0.35rem 0.7rem; background: none; color: var(--muted); font-size: 0.9rem; }
+.segmented button + button { border-left: 1px solid var(--line); }
+.segmented button.active { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--fg); font-weight: 600; }
+.search { flex: 1 1 10rem; min-width: 8rem; padding: 0.4rem 0.6rem; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
+.list-tools { display: flex; gap: 0.75rem; align-items: center; margin-left: auto; }
+.bulk-bar { position: sticky; top: 3.6rem; z-index: 10; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.08); }
+.bulk-bar .push { margin-left: auto; display: flex; gap: 0.5rem; }
+label.check { display: inline-flex; gap: 0.5rem; align-items: center; cursor: pointer; }
+.empty-filter { padding: 1.5rem 0; text-align: center; }
+
+/* Item windows: a stack of glass panes over the page (lib/route.svelte.ts). Each drill-down
+   opens a window on top; the ones behind step back but stay visible, as does the animated
+   background, through a light scrim and translucent, blurred glass. */
+:root {
+  --glass: color-mix(in srgb, var(--bg) 58%, transparent);
+  --glass-edge: color-mix(in srgb, var(--fg) 14%, transparent);
+  --glass-field: color-mix(in srgb, var(--bg) 55%, transparent);
+  --glass-blur: blur(22px) saturate(1.5);
+}
+.scrim { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 0.1); animation: fade-in 0.2s ease-out; }
+@keyframes fade-in { from { opacity: 0; } }
+
+.window {
+  /* --slot: position among the visible layers (0 = furthest back), --shown: how many fan out */
+  --w: min(38rem, calc(100vw - 4rem));
+  --h: min(46rem, calc(100dvh - 6rem - (var(--shown) - 1) * var(--step-y)));
+  --step-x: 1.25rem;
+  --step-y: 3.6rem; /* enough to leave the title bar of the window behind readable */
+  --off: calc(var(--slot) - (var(--shown) - 1) / 2);
+  position: fixed; z-index: calc(41 + var(--depth)); left: 50%; top: 50%; width: var(--w); height: var(--h);
+  /* Each drill-down sits lower and a little to the right, centred as a group; windows behind shrink a little. */
+  transform: translate(-50%, -50%) translate(calc(var(--off) * var(--step-x)), calc(var(--off) * var(--step-y)))
+    scale(calc(1 - var(--above) * 0.025));
+  transform-origin: 50% 0;
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.window.buried { visibility: hidden; }
+.sheet {
+  position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--glass); color: var(--fg);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge); border-radius: 16px;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.08) inset, 0 18px 50px rgb(0 0 0 / 0.22);
+  animation: window-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: opacity 0.28s, filter 0.28s;
+}
+@keyframes window-in { from { transform: translateY(14px) scale(0.97); opacity: 0; } }
+/* Windows behind the top one fade back; tap one to return to it. */
+.window:not(.top) .sheet { opacity: 0.72; filter: saturate(0.85); box-shadow: 0 10px 30px rgb(0 0 0 / 0.14); }
+.window-cover { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 16px; background: transparent; cursor: pointer; }
+.window-cover:hover, .window-cover:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
+
+.sheet-head { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--glass-edge); }
+.sheet-head h2 { font-size: 1.1rem; overflow-wrap: anywhere; }
+.sheet-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sheet-title .badge { min-width: 0; }
+.sheet-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 1rem; display: flex; flex-direction: column; gap: 1.25rem; }
+.sheet-body section { display: flex; flex-direction: column; gap: 0.5rem; }
+.sheet-body h3 { margin: 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.sheet-body .notice { margin: 0; }
+.sheet-foot { display: flex; gap: 0.5rem; justify-content: flex-end; padding: 0.75rem 1rem; padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--glass-edge); }
+.sheet-foot button { min-height: 2.5rem; }
+.sheet-foot .danger { order: -1; margin-right: auto; }
+.section-head { display: flex; align-items: center; justify-content: space-between; }
+/* Fields and buttons inside glass are glass too, so the background reads through. */
+:is(.sheet, dialog.new-item) :is(input:not([type='checkbox']):not([type='color']), select, textarea, button:not(.icon):not(.link):not(.window-cover):not([type='submit']):not(.danger)) { background: var(--glass-field); }
+:is(.sheet, dialog.new-item) :is(.tag-edit, .link-picker, .links li) { border-color: var(--glass-edge); }
+:is(.sheet, dialog.new-item) .tag-edit input { background: none; }
+
+/* Phones: a card stack. Each window is a full-width sheet a little lower than the one
+   behind it, which shrinks back so its top edge stays visible and tappable. */
+@media (max-width: 640px) {
+  .window {
+    --peek: 0.85rem;
+    left: 0; right: 0; bottom: 0; top: calc(env(safe-area-inset-top) + 0.5rem + var(--slot) * var(--peek));
+    width: auto; height: auto;
+    transform: scale(calc(1 - var(--above) * 0.045)); transform-origin: 50% 0;
+  }
+  .sheet { border-radius: 16px 16px 0 0; border-bottom: 0; }
+  /* Only a sliver of each window behind shows: keep it full strength so the page header
+     doesn't read through it; darken it instead. */
+  .window:not(.top) .sheet { opacity: 1; filter: brightness(0.92) saturate(0.85); }
+  @keyframes window-in { from { transform: translateY(2rem); opacity: 0; } }
+}
+
+/* Solid panes for people who ask for less transparency, and where blur isn't supported. */
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass: var(--bg); --glass-field: var(--bg); }
+  .sheet, dialog.new-item { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --glass: color-mix(in srgb, var(--bg) 94%, transparent); --glass-field: var(--bg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .window, .sheet { transition: none; }
+  .sheet, .scrim { animation: none; }
+}
+
+/* Forms */
+.form-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem 1rem; }
+.field { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; grid-column: 1 / -1; }
+.field.half { grid-column: auto; justify-content: flex-end; }
+.field.invalid input, .field.invalid textarea, .field.invalid select { border-color: #dc2626; }
+.field > label, .field-label { font-size: 0.85rem; color: var(--muted); }
+.custom-field { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.custom-field input:not([type='checkbox']), .custom-field select { padding: 0.5rem 0.6rem; font: inherit; flex: 1 1 12rem; min-width: 0; }
+.field small { font-size: 0.75rem; }
+.field .req { color: #dc2626; }
+.field input:not([type='checkbox']):not([type='color']), .field select, .field textarea { width: 100%; box-sizing: border-box; padding: 0.5rem 0.6rem; font: inherit; }
+.field textarea { resize: vertical; line-height: 1.4; }
+.field textarea.mono { font-family: ui-monospace, monospace; font-size: 0.85rem; }
+.field input[readonly], .field textarea[readonly] { background: transparent; border-style: dashed; }
+.field .row, .link-picker .row { display: flex; gap: 0.5rem; align-items: center; }
+.field .row input:not([type='color']) { flex: 1; }
+.field input[type='color'] { width: 2.5rem; height: 2.3rem; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; flex: none; }
+input[type='checkbox'] { accent-color: var(--accent-fill); }
+.field label.check input { width: 1.15rem; height: 1.15rem; margin: 0; }
+.detail-form { display: flex; flex-direction: column; gap: 0.75rem; margin: 0; }
+.form-actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
+.form-actions button { min-height: 2.4rem; }
+
+/* Tags and links */
+.tag-edit { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; padding: 0.35rem; border: 1px solid var(--line); border-radius: 6px; }
+.tag-edit input { flex: 1 1 8rem; min-width: 6rem; border: 0; background: none; color: var(--fg); font: inherit; padding: 0.25rem; outline: none; }
+.tag-chip { display: inline-flex; align-items: center; gap: 0.2rem; padding: 0.1rem 0.15rem 0.1rem 0.55rem; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-size: 0.85rem; }
+.tag-chip button { border: 0; background: none; padding: 0.15rem 0.35rem; color: inherit; font-size: 0.75rem; border-radius: 999px; }
+.links { list-style: none; margin: 0; padding: 0; }
+.links li { display: flex; gap: 0.5rem; align-items: center; padding: 0.3rem 0; border-bottom: 1px solid var(--line); }
+.links .grow { flex: 1; text-align: left; overflow-wrap: anywhere; }
+.edge-kind { font-size: 0.8rem; color: var(--muted); min-width: 6.5rem; font-family: ui-monospace, monospace; }
+.link-picker { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: 8px; }
+.link-picker input { flex: 1; min-width: 0; padding: 0.45rem 0.6rem; font: inherit; }
+.picker-results { list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow-y: auto; }
+.picker-results button { width: 100%; text-align: left; border: 0; border-radius: 6px; background: none; padding: 0.5rem; }
+.picker-results button:hover, .picker-results button:focus-visible { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.picker-results .badge { min-width: 0; margin-right: 0.4rem; }
+.meta summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
+.meta dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0.5rem 0 0; font-size: 0.85rem; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; overflow-wrap: anywhere; }
+
+/* New-item dialog */
+dialog.new-item { padding: 0; border: 1px solid var(--glass-edge); border-radius: 16px; background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); color: var(--fg); width: min(34rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); box-shadow: 0 18px 50px rgb(0 0 0 / 0.25); }
+dialog.new-item::backdrop { background: rgb(0 0 0 / 0.1); }
+dialog.new-item form { display: flex; flex-direction: column; max-height: calc(100dvh - 2rem); margin: 0; }
+dialog.new-item .sheet-head h2 { flex: 1; }
+@media (max-width: 640px) {
+  dialog.new-item { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  dialog.new-item form { height: 100%; max-height: none; }
+}
+
+/* Toast */
+.toast { position: fixed; z-index: 60; left: 50%; bottom: max(1rem, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 0.75rem; align-items: center; max-width: calc(100vw - 2rem); padding: 0.4rem 0.4rem 0.4rem 1rem; border-radius: 10px; background: var(--fg); color: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
+.toast button.link { color: var(--bg); font-weight: 600; }
+.toast button.icon { color: var(--bg); }
+.toast.error-toast { background: #b91c1c; color: #fff; }
+
+/* Canvas */
+.canvas { height: calc(100dvh - 9rem); min-height: 20rem; }
+.canvas .svelte-flow__node { cursor: pointer; }
+.canvas .svelte-flow__edge { cursor: pointer; }
+.canvas .svelte-flow__edge-interaction { stroke-width: 24px; }
+.canvas-pop { position: absolute; z-index: 6; left: 50%; top: 0.75rem; transform: translateX(-50%); display: flex; gap: 0.5rem; align-items: center; padding: 0.4rem 0.5rem 0.4rem 0.8rem; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.15); white-space: nowrap; }
+.node .item { pointer-events: auto; }
+
+/* Phones: bigger targets, no iOS zoom-on-focus (inputs under 16px zoom the page) */
+@media (max-width: 640px) {
+  header { gap: 0.5rem; padding: 0.5rem 0.75rem; flex-wrap: wrap; }
+  main { padding: 0.75rem; }
+  input, select, textarea { font-size: 16px !important; }
+  .capture button { flex: none; }
+  .list li.row-link { padding: 0.75rem 0.25rem; }
+  .badge { min-width: 0; }
+  .list-bar { gap: 0.5rem; }
+  .segmented { width: 100%; }
+  .segmented button { flex: 1; padding: 0.5rem 0.25rem; }
+  .list-tools { margin-left: 0; width: 100%; justify-content: space-between; }
+  .toolbar .muted { font-size: 0.8rem; }
+  .canvas { height: calc(100dvh - 12rem); }
+  .form-fields { grid-template-columns: 1fr; }
+}
+.cairn-todo { display: inline-flex; gap: 0.45rem; align-items: baseline; }
+.cairn-todo input { flex: none; }
+@media (max-width: 640px) { .cairn-todo input { width: 1.2rem; height: 1.2rem; align-self: center; } }

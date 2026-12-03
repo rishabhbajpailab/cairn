@@ -97,7 +97,7 @@ async fn count(s: &SurrealHttpStore<Ureq>, sql: &str, vars: Value) -> i64 {
     r[0].as_i64().unwrap_or_else(|| panic!("{sql}: expected a count, got {:?}", r[0]))
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn store_contract_against_live_surreal() {
     let Ok(url) = std::env::var("CAIRN_SURREAL_URL") else {
         eprintln!("skipped: set CAIRN_SURREAL_URL to run against a live SurrealDB");
@@ -115,11 +115,52 @@ async fn store_contract_against_live_surreal() {
     .expect("create namespace and database (needs a root or namespace user)");
     eprintln!("using {url} ns={} db={db}", env("CAIRN_SURREAL_NS", "cairn_test"));
 
-    let result = run(&s).await;
+    let mut result = run(&s).await;
+    if result.is_ok() {
+        // On a database of its own: conflicts are likeliest on a fresh, empty index.
+        let db2 = format!("{db}p");
+        s.rpc_query(&format!("USE NS {ns}; DEFINE DATABASE IF NOT EXISTS {db2};"), json!({})).await.expect("db2");
+        result = concurrent_writes(Arc::new(connect(&url, &db2))).await;
+        if env("CAIRN_SURREAL_KEEP", "") != "1" {
+            let _ = s.rpc_query(&format!("REMOVE DATABASE IF EXISTS {db2}"), json!({})).await;
+        }
+    }
     if env("CAIRN_SURREAL_KEEP", "") != "1" {
         let _ = s.rpc_query(&format!("REMOVE DATABASE IF EXISTS {db}"), json!({})).await;
     }
     result.expect("live contract");
+}
+
+/// Parallel batches that touch the title FULLTEXT index conflict inside SurrealDB
+/// ("This transaction can be retried"). `apply` resends them, so every write lands.
+async fn concurrent_writes(s: Arc<SurrealHttpStore<Ureq>>) -> Result<(), StoreError> {
+    let files = schema_files();
+    let refs: Vec<SchemaFile> = files.iter().map(|(n, q)| SchemaFile { name: n, sql: q }).collect();
+    s.migrate(&refs).await?;
+    let tasks: Vec<_> = (0..24)
+        .map(|n| {
+            let s = s.clone();
+            tokio::spawn(async move {
+                let items: Vec<Op> = (0..10)
+                    .map(|k| {
+                        user(OpKind::ItemCreate {
+                            item: todo(&format!("parallel write {n} {k}"), &["parallel"], json!({})),
+                        })
+                    })
+                    .collect();
+                s.apply(items).await
+            })
+        })
+        .collect();
+    for t in tasks {
+        t.await.expect("join")?;
+    }
+    let q = Query { tags_all: vec!["parallel".into()], limit: Some(500), ..Default::default() };
+    assert_eq!(s.query_items(&q, Utc::now()).await?.len(), 240, "every parallel write landed");
+    let q = Query { text: Some("parallel".into()), limit: Some(500), ..Default::default() };
+    assert_eq!(s.query_items(&q, Utc::now()).await?.len(), 240, "and is in the title index");
+    eprintln!("live SurrealDB: 24 parallel batches of 10 items all applied");
+    Ok(())
 }
 
 /// Each step panics with context on failure; the Result only carries setup errors.
@@ -251,6 +292,7 @@ async fn run(s: &SurrealHttpStore<Ureq>) -> Result<(), StoreError> {
                 tags: None,
                 pinned: None,
                 idx: None,
+                unset: vec![],
             }),
         ])
         .await;
@@ -266,10 +308,11 @@ async fn run(s: &SurrealHttpStore<Ureq>) -> Result<(), StoreError> {
     s.apply(vec![user(OpKind::ItemPatch {
         id: a.id,
         title: Some("Renew passport".into()),
-        payload: Some(obj(json!({ "text": "Renew passport", "done": true }))),
+        payload: Some(obj(json!({ "text": "Renew passport", "done": true, "priority": 2 }))),
         tags: None,
         pinned: Some(true),
-        idx: Some(obj(json!({ "done": true, "priority": 2 }))),
+        idx: Some(obj(json!({ "done": true, "priority": 2, "due": "2026-01-01T00:00:00.000000Z" }))),
+        unset: vec![],
     })])
     .await?;
     let got = s.get_item(a.id).await?.expect("a");
@@ -279,6 +322,23 @@ async fn run(s: &SurrealHttpStore<Ureq>) -> Result<(), StoreError> {
     assert!(got.pinned);
     assert_eq!(got.tags, a.tags, "untouched fields stay");
     assert!(got.updated_at >= got.created_at);
+
+    // Clearing an optional field removes it from payload and idx; other keys stay.
+    s.apply(vec![user(OpKind::ItemPatch {
+        id: a.id,
+        title: None,
+        payload: Some(obj(json!({ "notes": "bring photos" }))),
+        tags: None,
+        pinned: None,
+        idx: None,
+        unset: vec!["due".into(), "priority".into()],
+    })])
+    .await?;
+    let got = s.get_item(a.id).await?.expect("a");
+    assert_eq!(got.payload.get("notes"), Some(&json!("bring photos")), "merge before unset");
+    assert!(!got.idx.contains_key("due") && !got.idx.contains_key("priority"), "idx keys unset: {:?}", got.idx);
+    assert!(!got.payload.contains_key("priority"), "payload key unset: {:?}", got.payload);
+    assert_eq!(got.idx["done"], json!(true), "other idx keys stay");
 
     let entry = LayoutEntry { x: 1.0, y: 2.0, w: Some(3.0), h: None, collapsed: false };
     s.apply(vec![user(OpKind::ViewLayout { id: view.id, item: b.id, entry: Some(entry.clone()) })]).await?;

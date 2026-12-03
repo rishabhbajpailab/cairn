@@ -76,6 +76,14 @@ pub struct SchemaFile<'a> {
 /// Generic message SurrealDB puts on every statement of an aborted transaction.
 const NOT_EXECUTED: &str = "not executed due to a failed transaction";
 
+/// SurrealDB's optimistic transactions abort when two commits touch the same keys (two
+/// item writes both update the title FULLTEXT index, for example) and say so with this.
+/// Nothing was committed, so the whole batch is safe to send again.
+const RETRYABLE: &str = "can be retried";
+
+/// Attempts per batch, counting the first.
+const APPLY_ATTEMPTS: usize = 4;
+
 fn db_err(msg: impl Into<String>) -> StoreError {
     let msg = msg.into();
     if msg.contains("not found:") {
@@ -246,7 +254,7 @@ fn op_sql(n: usize, op: &Op, vars: &mut Map<String, Value>) -> Result<String> {
             bind("c", item_content(item)?);
             format!("CREATE type::record('item', {}) CONTENT {} RETURN NONE;", v("id"), v("c"))
         }
-        OpKind::ItemPatch { id, title, payload, tags, pinned, idx } => {
+        OpKind::ItemPatch { id, title, payload, tags, pinned, idx, unset } => {
             bind("id", json!(id));
             let mut m = Map::new();
             if let Some(t) = title {
@@ -265,7 +273,21 @@ fn op_sql(n: usize, op: &Op, vars: &mut Map<String, Value>) -> Result<String> {
                 m.insert("idx".into(), Value::Object(i.clone()));
             }
             bind("m", Value::Object(m));
-            format!("{} UPDATE type::record('item', {}) MERGE {} RETURN NONE;", exists(v("id")), v("id"), v("m"))
+            let merge =
+                format!("{} UPDATE type::record('item', {}) MERGE {} RETURN NONE;", exists(v("id")), v("id"), v("m"));
+            if unset.is_empty() {
+                merge
+            } else {
+                // Keys are bound, never spliced into the query.
+                bind("unset", json!(unset));
+                format!(
+                    "{merge} UPDATE type::record('item', {id}) SET \
+                     payload = object::from_entries(object::entries(payload).filter(|$e| $e[0] NOT IN {u})), \
+                     idx = object::from_entries(object::entries(idx).filter(|$e| $e[0] NOT IN {u})) RETURN NONE;",
+                    id = v("id"),
+                    u = v("unset"),
+                )
+            }
         }
         OpKind::ItemLifecycle { id, to } => {
             bind("id", json!(id));
@@ -369,8 +391,18 @@ impl<T: HttpTransport + 'static> Store for SurrealHttpStore<T> {
         }
         sql.push_str("COMMIT TRANSACTION;");
 
-        self.rpc_query(&sql, Value::Object(vars)).await?;
-        Ok(Applied { batch, count: ops.len() })
+        let vars = Value::Object(vars);
+        let mut attempt = 1;
+        loop {
+            match self.rpc_query(&sql, vars.clone()).await {
+                Ok(_) => return Ok(Applied { batch, count: ops.len() }),
+                Err(StoreError::Db(msg)) if msg.contains(RETRYABLE) && attempt < APPLY_ATTEMPTS => {
+                    tracing::debug!(attempt, %msg, "transaction conflict; retrying the batch");
+                    attempt += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     async fn get_item(&self, id: Id) -> Result<Option<Item>> {
@@ -600,6 +632,39 @@ mod tests {
         let (s, _) = store(vec![resp]);
         let err = s.apply(vec![Op::new(Actor::User, OpKind::EdgeDelete { id: Id::new() })]).await.unwrap_err();
         assert!(matches!(err, StoreError::NotFound(_)), "{err:?}");
+    }
+
+    fn conflict() -> cairn_http::HttpResponse {
+        cbor(json!({ "id": 1, "result": [
+            { "status": "ERR", "result": "The query was not executed due to a failed transaction" },
+            { "status": "ERR", "result": "Cannot COMMIT: Transaction conflict: Write conflict, retry the transaction. This transaction can be retried" }
+        ]}))
+    }
+
+    #[tokio::test]
+    async fn retries_a_batch_that_lost_a_write_conflict() {
+        let (s, t) = store(vec![conflict(), conflict(), ok(vec![])]);
+        let item = Item::new("todo", 1, CaptureSource::new(SourceKind::Ui));
+        s.apply(vec![Op::new(Actor::User, OpKind::ItemCreate { item })]).await.unwrap();
+        let sent = t.sent();
+        assert_eq!(sent.len(), 3, "two conflicts, then success");
+        assert_eq!(sent[0].body, sent[2].body, "the same batch (same ids) is resent");
+    }
+
+    #[tokio::test]
+    async fn gives_up_after_repeated_conflicts_and_never_retries_other_errors() {
+        let (s, t) = store((0..APPLY_ATTEMPTS + 2).map(|_| conflict()).collect());
+        let item = Item::new("todo", 1, CaptureSource::new(SourceKind::Ui));
+        let err = s.apply(vec![Op::new(Actor::User, OpKind::ItemCreate { item })]).await.unwrap_err();
+        assert!(matches!(err, StoreError::Db(_)), "{err:?}");
+        assert_eq!(t.sent().len(), APPLY_ATTEMPTS);
+
+        let resp = cbor(
+            json!({ "id": 1, "result": [{ "status": "ERR", "result": "An error occurred: not found: item 01J..." }]}),
+        );
+        let (s, t) = store(vec![resp]);
+        assert!(s.apply(vec![Op::new(Actor::User, OpKind::EdgeDelete { id: Id::new() })]).await.is_err());
+        assert_eq!(t.sent().len(), 1);
     }
 
     #[tokio::test]

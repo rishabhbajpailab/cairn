@@ -2,11 +2,14 @@
   import { ApiError, api, clearToken, getToken, setToken } from './lib/api';
   import Backdrop from './lib/backdrop/Backdrop.svelte';
   import { appearance, applyCss, palette, save } from './lib/theme.svelte';
+  import { closeItem, closeTo, go, route, startRouting } from './lib/route.svelte';
+  import { dismiss, toasts, type Toast } from './lib/toast.svelte';
   import Appearance from './lib/views/Appearance.svelte';
   import Canvas from './lib/views/Canvas.svelte';
   import Inbox from './lib/views/Inbox.svelte';
+  import ItemDetail from './lib/views/ItemDetail.svelte';
 
-  let view = $state<'inbox' | 'canvas'>('inbox');
+  $effect(() => startRouting());
   let hasToken = $state(!!getToken());
   let tokenInput = $state('');
   let tokenError = $state('');
@@ -46,9 +49,21 @@
   });
 
   function signOut() {
+    closeTo(-1);
     clearToken();
     hasToken = false;
   }
+
+  function runToast(t: Toast) {
+    const action = t.action; // read before dismissing: `t` is reactive and goes null
+    dismiss(t.id);
+    action?.run();
+  }
+
+  // No page scroll behind an open item (the sheet scrolls itself).
+  $effect(() => {
+    document.documentElement.classList.toggle('sheet-open', hasToken && route.stack.length > 0);
+  });
 </script>
 
 <Backdrop choice={appearance.effect} seed={appearance.seed} palette={pal} />
@@ -57,8 +72,8 @@
   <strong>cairn</strong>
   {#if hasToken}
     <nav>
-      <button class:active={view === 'inbox'} onclick={() => (view = 'inbox')}>Inbox</button>
-      <button class:active={view === 'canvas'} onclick={() => (view = 'canvas')}>Canvas</button>
+      <button class:active={route.view === 'inbox'} onclick={() => go('inbox')}>Inbox</button>
+      <button class:active={route.view === 'canvas'} onclick={() => go('canvas')}>Canvas</button>
     </nav>
   {/if}
   <div class="push">
@@ -102,9 +117,28 @@
         <p class="muted">More in <code>docs/ingest.md</code>.</p>
       </details>
     </section>
-  {:else if view === 'inbox'}
-    <Inbox ongotocanvas={() => (view = 'canvas')} />
+  {:else if route.view === 'inbox'}
+    <Inbox ongotocanvas={() => go('canvas')} />
   {:else}
-    <Canvas ongotoinbox={() => (view = 'inbox')} />
+    <Canvas ongotoinbox={() => go('inbox')} />
   {/if}
 </main>
+
+{#if hasToken && route.stack.length}
+  <!-- Light on purpose: the background effect should stay visible behind the glass. -->
+  <div class="scrim" onclick={closeItem} aria-hidden="true"></div>
+  {#each route.stack as id, i (id)}
+    <ItemDetail {id} depth={i} count={route.stack.length} />
+  {/each}
+{/if}
+
+{#if toasts.current}
+  {@const t = toasts.current}
+  <div class="toast" class:error-toast={t.error} role={t.error ? 'alert' : 'status'}>
+    <span>{t.message}</span>
+    {#if t.action}
+      <button class="link" onclick={() => runToast(t)}>{t.action.label}</button>
+    {/if}
+    <button class="icon small" onclick={() => dismiss(t.id)} aria-label="Dismiss">✕</button>
+  </div>
+{/if}
