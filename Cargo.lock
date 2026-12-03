@@ -245,6 +245,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "ed25519-dalek",
+ "getrandom 0.4.3",
  "hex",
  "http-body-util",
  "serde",

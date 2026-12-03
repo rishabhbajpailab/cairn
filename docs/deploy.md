@@ -65,7 +65,7 @@ Running Cairn **standalone** (its own proxy; a SurrealDB of its choosing) is `co
    chmod 644 deploy/secrets/*      # oauth2-proxy runs as a non-root user; the folder stays 700
    chmod 600 deploy/*.env
    ```
-   - `deploy/cairn.env` gets `SURREAL_PASS` (from step 2) and `CAIRN_TOKENS` (hash each token with `make hash`). `SURREAL_URL` is blank in the example: fill in `http://<database host>:8000`, the host's tailnet name, never an address on the open Internet.
+   - `deploy/cairn.env` gets `SURREAL_PASS` (from step 2) and `CAIRN_TOKENS` (hash each token with `make hash`). One `ui:write` token for your first browser is enough; create the rest from **Integrations** in the app. `SURREAL_URL` is blank in the example: fill in `http://<database host>:8000`, the host's tailnet name, never an address on the open Internet.
    - `deploy/gateway.env` gets `CF_AIG_TOKEN`, plus your account ID in `AIG_BASE_URL`.
    - `deploy/sign-in.env` gets the OAuth App's client ID, the callback URL, and your GitHub user name: the one account that may sign in.
    - Each container refuses to start if it can see the other one's secrets.

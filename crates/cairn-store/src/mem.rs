@@ -1,4 +1,4 @@
-use crate::{Applied, Result, Store, StoreError, check_ops};
+use crate::{ApiTokenRow, Applied, Result, Store, StoreError, check_ops};
 use async_trait::async_trait;
 use cairn_domain::{Capture, Cmp, Edge, Id, Item, Lifecycle, Op, OpKind, Query, SortDir, View, reltime};
 use chrono::{DateTime, Utc};
@@ -19,6 +19,7 @@ struct Inner {
     edges: HashMap<Id, Edge>,
     views: HashMap<Id, View>,
     captures: HashMap<Id, Capture>,
+    tokens: Vec<ApiTokenRow>,
     ops: Vec<(Id, Op)>,
 }
 
@@ -246,6 +247,32 @@ impl Store for MemStore {
         let n = state.captures.len();
         state.captures.retain(|_, c| !(c.resolved && c.received_at < before));
         Ok(n - state.captures.len())
+    }
+
+    async fn list_api_tokens(&self) -> Result<Vec<ApiTokenRow>> {
+        let mut v = self.read().tokens.clone();
+        v.sort_by_key(|t| t.created_at);
+        Ok(v)
+    }
+
+    async fn create_api_token(&self, token: ApiTokenRow) -> Result<()> {
+        let mut state = self.write();
+        if state.tokens.iter().any(|t| t.sha256 == token.sha256 || t.id == token.id) {
+            return Err(StoreError::Conflict("api token already exists".into()));
+        }
+        state.tokens.push(token);
+        Ok(())
+    }
+
+    async fn revoke_api_token(&self, id: Id) -> Result<()> {
+        let mut state = self.write();
+        let t = state
+            .tokens
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| StoreError::NotFound(format!("api_token {id}")))?;
+        t.revoked = true;
+        Ok(())
     }
 }
 

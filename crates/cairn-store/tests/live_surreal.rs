@@ -19,7 +19,7 @@ use cairn_domain::{
     SortKey, SourceKind, View, ViewKind, Where,
 };
 use cairn_http::{HttpError, HttpRequest, HttpResponse, HttpTransport};
-use cairn_store::{AuthLevel, SchemaFile, Store, StoreError, SurrealConfig, SurrealHttpStore};
+use cairn_store::{ApiTokenRow, AuthLevel, SchemaFile, Store, StoreError, SurrealConfig, SurrealHttpStore};
 use chrono::Utc;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -415,6 +415,35 @@ async fn run(s: &SurrealHttpStore<Ureq>) -> Result<(), StoreError> {
         0,
         "op-log payloads redacted"
     );
+
+    // ── API tokens: hash-unique, revoke keeps the row ──
+    let tok = ApiTokenRow {
+        id: Id::new(),
+        name: "phone".into(),
+        scopes: vec!["capture".into()],
+        sha256: "ab".repeat(32),
+        created_at: Utc::now(),
+        revoked: false,
+    };
+    s.create_api_token(tok.clone()).await?;
+    let dup = s.create_api_token(ApiTokenRow { id: Id::new(), ..tok.clone() }).await;
+    assert!(matches!(dup, Err(StoreError::Conflict(_))), "duplicate hash must conflict, got {dup:?}");
+    let bad = s
+        .create_api_token(ApiTokenRow {
+            id: Id::new(),
+            sha256: "cd".repeat(32),
+            scopes: vec!["root".into()],
+            ..tok.clone()
+        })
+        .await;
+    assert!(bad.is_err(), "unknown scopes are rejected by the schema");
+    let listed = s.list_api_tokens().await?;
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!((listed[0].id, listed[0].name.as_str(), listed[0].revoked), (tok.id, "phone", false));
+    assert_eq!(listed[0].scopes, tok.scopes);
+    s.revoke_api_token(tok.id).await?;
+    assert!(s.list_api_tokens().await?[0].revoked, "revoked, still listed");
+    assert!(matches!(s.revoke_api_token(Id::new()).await, Err(StoreError::NotFound(_))));
 
     eprintln!("live SurrealDB contract: all checks passed");
     Ok(())

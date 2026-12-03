@@ -59,3 +59,18 @@ export interface TypeInfo {
 }
 
 export const EDGE_KINDS = ['relates', 'contains', 'blocks', 'derived-from', 'remind-about'] as const;
+
+export type Scope = 'capture' | 'read' | 'write' | 'admin';
+
+/** A row of the Integrations page (`GET /api/v1/tokens`). Never carries the token or its hash. */
+export interface ApiToken {
+  id: string | null;
+  name: string;
+  scopes: Scope[];
+  /** `stored`: made in the app, revocable. `config`: from CAIRN_TOKENS in deploy/cairn.env. */
+  source: 'stored' | 'config';
+  created_at: string | null;
+  revoked: boolean;
+  /** The token this browser is using. */
+  current: boolean;
+}

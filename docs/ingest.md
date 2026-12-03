@@ -14,20 +14,37 @@ The reply comes back before the item is written:
 
 API tokens are stored hashed (SHA-256) and each one carries scopes.
 
-**M0 (now):** tokens are listed in `CAIRN_TOKENS` (`deploy/cairn.env`):
+Tokens come from two places, checked together:
 
-```
-CAIRN_TOKENS="phone:capture:<sha256>;ui:write:<sha256>;me:admin:<sha256>"
-```
+- **`CAIRN_TOKENS`** in `deploy/cairn.env`, for bootstrap. Run `make hash` to get each hash; changes need the `cairn` container recreated.
 
-Run `make hash` to get the hash. **M1:** tokens move to the `api_token` table, managed through admin endpoints.
+  ```
+  CAIRN_TOKENS="ui:write:<sha256>;me:admin:<sha256>"
+  ```
+- **The `api_token` table**, managed from the web UI under **Integrations**. Give each phone, script or app its own token and revoke it there when it's no longer needed. Creates and revokes take effect at once, with no restart.
+
+Cairn generates these tokens itself (`cairn_` + 64 hex characters, from the OS random source), shows each one once, and stores only its SHA-256. `cairn` keeps an in-memory copy of the table, so checking a token never waits on SurrealDB. It loads the table at startup and retries with backoff while SurrealDB is unreachable; until then only `CAIRN_TOKENS` work.
+
+### Token management API
+
+Behind the GitHub sign-in like every non-machine route, and needs a `write` token.
+
+| Route | Does |
+|---|---|
+| `GET /api/v1/tokens` | `{ tokens: [{ id, name, scopes, source, created_at, revoked, current }], can_admin }`. `source` is `stored` or `config` (`CAIRN_TOKENS`, `id: null`, not revocable here). `current` marks the caller's token. Never returns tokens or hashes. |
+| `POST /api/v1/tokens` `{ name, scopes }` | `201 { token, entry }`. `token` appears only in this response. |
+| `DELETE /api/v1/tokens/{id}` | `204`. Marks the row revoked (kept for the list) and stops accepting it at once. |
+
+- A token can only grant scopes it holds: a `write` token can create `capture`, `read` and `write` tokens. Only an `admin` token can create or revoke an `admin` token.
+- Names are 1–48 characters (letters, digits, spaces, `-`, `_`, `.`) and must be unique, ignoring case, among working tokens, including those in `CAIRN_TOKENS`. The name becomes `source.label` on captures made with the token.
+- Only `capture` works from outside the sign-in (`POST /api/v1/capture` is a machine route). `read` and `write` tokens are for signed-in browsers.
 
 | Scope | Can do | Typical use |
 |---|---|---|
 | `capture` | `POST /api/v1/capture` only | iOS Shortcut, scripts, cron jobs |
 | `read` | GET endpoints | dashboards, newsletter pipelines |
-| `write` | everything except admin (includes `read` and `capture`) | the web UI (behind the GitHub sign-in) |
-| `admin` | `POST /api/v1/admin/migrate`, token management, GC purge-now | you, from `make` targets |
+| `write` | everything except admin (includes `read` and `capture`), including creating and revoking non-admin tokens | the web UI (behind the GitHub sign-in) |
+| `admin` | `POST /api/v1/admin/migrate`, creating and revoking `admin` tokens, GC purge-now | you, from `make` targets |
 
 ## REST capture
 

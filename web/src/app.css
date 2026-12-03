@@ -304,3 +304,28 @@ dialog.new-item .sheet-head h2 { flex: 1; }
 .cairn-todo { display: inline-flex; gap: 0.45rem; align-items: baseline; }
 .cairn-todo input { flex: none; }
 @media (max-width: 640px) { .cairn-todo input { width: 1.2rem; height: 1.2rem; align-self: center; } }
+
+/* Integrations (API tokens) */
+.integrations { max-width: 44rem; margin: 0 auto; }
+.integrations > p { margin-bottom: 1rem; }
+.integrations .panel-head .push { margin-left: auto; }
+.token-form h2, .reveal h2 { margin-bottom: 0.5rem; }
+.token-form .field { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.75rem; }
+.token-form .field input, .secret input { padding: 0.5rem; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
+.token-form fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 0.4rem; }
+.token-form legend { margin-bottom: 0.4rem; }
+.kind { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.5rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; background: var(--bg); }
+.kind.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.kind input { margin-top: 0.2rem; accent-color: var(--accent); }
+.kind span { display: flex; flex-direction: column; gap: 0.1rem; }
+.kind small { font-size: 0.8rem; }
+.reveal .notice { margin: 0 0 0.75rem; }
+.secret { display: flex; gap: 0.5rem; }
+.secret input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+.reveal details { margin-top: 0.75rem; }
+.reveal summary { cursor: pointer; color: var(--accent); }
+.reveal pre { overflow-x: auto; padding: 0.5rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 0.8rem; }
+.integrations .list li { align-items: center; }
+.integrations li.revoked { opacity: 0.6; }
+.integrations .chip { margin-left: 0.4rem; background: var(--line); font-family: inherit; }
+.integrations .chip.current { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }

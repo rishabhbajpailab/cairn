@@ -1,4 +1,4 @@
-import type { Edge, Item, Query, TypeInfo } from './types';
+import type { ApiToken, Edge, Item, Query, Scope, TypeInfo } from './types';
 
 // The web UI sits behind the GitHub sign-in (ADR 0015); the API still wants a write-scoped token.
 // Browser storage is a per-browser convenience only, so guard every access.
@@ -82,4 +82,9 @@ export const api = {
   types: () => call<{ types: TypeInfo[] }>('GET', '/api/v1/types'),
   /** Seed the "Getting started" checklist; a no-op if one was ever seeded. */
   onboard: () => call<{ created: boolean; bucket: string | null; steps: number }>('POST', '/api/v1/onboarding'),
+  tokens: () => call<{ tokens: ApiToken[]; can_admin: boolean }>('GET', '/api/v1/tokens'),
+  /** The token itself comes back once, here; Cairn keeps only its hash. */
+  createToken: (name: string, scopes: Scope[]) =>
+    call<{ token: string; entry: ApiToken }>('POST', '/api/v1/tokens', { name, scopes }),
+  revokeToken: (id: string) => call<void>('DELETE', `/api/v1/tokens/${id}`),
 };

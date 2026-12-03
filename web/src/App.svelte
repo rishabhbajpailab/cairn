@@ -7,6 +7,7 @@
   import Appearance from './lib/views/Appearance.svelte';
   import Canvas from './lib/views/Canvas.svelte';
   import Inbox from './lib/views/Inbox.svelte';
+  import Integrations from './lib/views/Integrations.svelte';
   import ItemDetail from './lib/views/ItemDetail.svelte';
 
   $effect(() => startRouting());
@@ -31,7 +32,7 @@
       const status = err instanceof ApiError ? err.status : 0;
       tokenError =
         status === 401
-          ? 'Cairn doesn’t recognise that token. Check its sha256 is in CAIRN_TOKENS and the container was recreated.'
+          ? 'Cairn doesn’t recognise that token. It may have been revoked, or its sha256 isn’t in CAIRN_TOKENS yet (recreate the container after editing it).'
           : status === 403
             ? 'That token can’t read items (a capture-only token?). The web app needs a token with write scope.'
             : `Couldn’t reach Cairn: ${(err as Error).message}`;
@@ -74,6 +75,7 @@
     <nav>
       <button class:active={route.view === 'inbox'} onclick={() => go('inbox')}>Inbox</button>
       <button class:active={route.view === 'canvas'} onclick={() => go('canvas')}>Canvas</button>
+      <button class:active={route.view === 'integrations'} onclick={() => go('integrations')}>Integrations</button>
     </nav>
   {/if}
   <div class="push">
@@ -114,11 +116,17 @@
           </li>
           <li>Paste the token (not the hash) above. It’s kept in this browser only.</li>
         </ol>
+        <p>
+          Once one browser is connected, you can make tokens for other browsers, phones and scripts from
+          <strong>Integrations</strong>, with no file editing or restart.
+        </p>
         <p class="muted">More in <code>docs/ingest.md</code>.</p>
       </details>
     </section>
   {:else if route.view === 'inbox'}
     <Inbox ongotocanvas={() => go('canvas')} />
+  {:else if route.view === 'integrations'}
+    <Integrations onlostaccess={signOut} />
   {:else}
     <Canvas ongotoinbox={() => go('inbox')} />
   {/if}

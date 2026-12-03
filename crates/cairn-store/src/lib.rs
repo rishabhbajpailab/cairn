@@ -18,6 +18,7 @@ pub use surreal_http::{AuthLevel, SchemaFile, SurrealConfig, SurrealHttpStore};
 use async_trait::async_trait;
 use cairn_domain::{Capture, Edge, Id, Item, Op, Query, View};
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -71,6 +72,29 @@ pub trait Store: Send + Sync + 'static {
     /// GC: delete resolved raw captures received before `before`. Returns how many were deleted.
     /// Unresolved captures are never deleted automatically.
     async fn purge_resolved_captures(&self, before: DateTime<Utc>) -> Result<usize>;
+
+    /// Every stored API token, revoked ones included, oldest first.
+    async fn list_api_tokens(&self) -> Result<Vec<ApiTokenRow>>;
+
+    /// Store a new token. `Conflict` if its hash is already stored.
+    async fn create_api_token(&self, token: ApiTokenRow) -> Result<()>;
+
+    /// Mark a token revoked. Rows are kept so the list shows what existed. `NotFound` if missing.
+    async fn revoke_api_token(&self, id: Id) -> Result<()>;
+}
+
+/// An API token kept in the `api_token` table (docs/ingest.md § Auth). Only the SHA-256 of
+/// the token is stored; the token itself is shown once, when it's created. Like captures,
+/// tokens are not graph data, so they're written directly rather than through `apply`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApiTokenRow {
+    pub id: Id,
+    pub name: String,
+    pub scopes: Vec<String>,
+    pub sha256: String,
+    pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub revoked: bool,
 }
 
 /// Shared check used by every implementation before persisting.

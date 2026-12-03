@@ -15,7 +15,7 @@
 //! Verified against SurrealDB 4.0.1 by `tests/live_surreal.rs` (run it against Surreal Cloud
 //! too; see docs/deploy.md).
 
-use crate::{Applied, Result, Store, StoreError, check_ops, surreal_cbor};
+use crate::{ApiTokenRow, Applied, Result, Store, StoreError, check_ops, surreal_cbor};
 use async_trait::async_trait;
 use base64::Engine;
 use cairn_domain::{Capture, Cmp, Edge, Id, Item, Lifecycle, Op, OpKind, Query, SortDir, View, reltime};
@@ -543,6 +543,35 @@ impl<T: HttpTransport + 'static> Store for SurrealHttpStore<T> {
             )
             .await?;
         Ok(deleted.len())
+    }
+
+    async fn list_api_tokens(&self) -> Result<Vec<ApiTokenRow>> {
+        self.query_json(
+            "SELECT record::id(id) AS id, name, scopes, sha256, created_at, revoked FROM api_token ORDER BY created_at",
+            json!({}),
+        )
+        .await
+    }
+
+    async fn create_api_token(&self, t: ApiTokenRow) -> Result<()> {
+        self.rpc_query(
+            "CREATE type::record('api_token', $id) SET name = $name, sha256 = $sha256, scopes = $scopes, \
+             created_at = <datetime>$at, revoked = false RETURN NONE",
+            json!({ "id": t.id, "name": t.name, "sha256": t.sha256, "scopes": t.scopes, "at": t.created_at.to_rfc3339() }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn revoke_api_token(&self, id: Id) -> Result<()> {
+        // UPDATE on a missing record returns nothing (it never creates one).
+        let updated: Vec<Value> = self
+            .query_json("UPDATE type::record('api_token', $id) SET revoked = true RETURN AFTER", json!({ "id": id }))
+            .await?;
+        if updated.is_empty() {
+            return Err(StoreError::NotFound(format!("api_token {id}")));
+        }
+        Ok(())
     }
 }
 

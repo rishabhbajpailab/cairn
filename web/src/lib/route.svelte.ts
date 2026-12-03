@@ -1,7 +1,7 @@
-// Hash routes: #/inbox, #/canvas, #/item/<id>[/<id>…]. Open items form a stack of windows
+// Hash routes: #/inbox, #/canvas, #/integrations, #/item/<id>[/<id>…]. Open items form a stack of windows
 // over the last view: opening a link from a window drills down (pushes), and the browser's
 // back button or a phone's back gesture closes the top window, one level at a time.
-export type ViewName = 'inbox' | 'canvas';
+export type ViewName = 'inbox' | 'canvas' | 'integrations';
 
 export const route = $state<{ view: ViewName; stack: string[] }>({ view: 'inbox', stack: [] });
 
@@ -16,7 +16,7 @@ function read() {
   const items = h.match(/^#\/item\/([0-9A-Za-z/]+)/);
   const stack = items ? items[1].split('/').filter(Boolean) : [];
   if (!items) {
-    const m = h.match(/^#\/(inbox|canvas)/);
+    const m = h.match(/^#\/(inbox|canvas|integrations)/);
     if (m) route.view = m[1] as ViewName;
   }
   route.stack = stack;

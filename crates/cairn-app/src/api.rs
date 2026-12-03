@@ -43,6 +43,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/tasks/{id}/dry-run", post(dry_run))
         .route("/api/v1/onboarding", post(seed_onboarding))
         .route("/integrations/discord/interactions", post(crate::discord::interactions))
+        .merge(crate::tokens::routes())
 }
 
 fn parse_id(s: &str) -> Result<Id, ApiError> {

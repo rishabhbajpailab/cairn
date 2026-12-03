@@ -210,6 +210,7 @@ async fn main() -> Result<(), String> {
 
     let web_dir = PathBuf::from(env("CAIRN_WEB_DIR").unwrap_or_else(|| "/app/web".into()));
     let bind = env("CAIRN_BIND").unwrap_or_else(|| "0.0.0.0:8787".into());
+    tokio::spawn(background::load_tokens(b.app.clone()));
     tokio::spawn(background::consume(b.app.clone(), b.spool.clone()));
     tokio::spawn(background::schedule(b.app.clone(), b.spool.clone(), b.wake.clone()));
     let listener = tokio::net::TcpListener::bind(&bind).await.map_err(|e| format!("bind {bind}: {e}"))?;

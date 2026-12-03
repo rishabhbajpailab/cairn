@@ -38,7 +38,7 @@ Each milestone should be usable on its own before the next one starts. Tick item
   - [ ] Trailing `/v1`: the OpenRouter page shows both `…/openrouter/chat/completions` and `…/openrouter/v1/chat/completions`. `AIG_BASE_URL` uses `/v1`; confirm with one real call.
   - [ ] Whether `GET …/openrouter/v1/key` is proxied with the stored key (not documented). If not, set `key_check = "best-effort"` (after setting both dashboard limits). Reconcile then reports `ok: null`. A later option is reconciling against AI Gateway analytics (GraphQL `aiGatewayRequestsAdaptiveGroups`, `sum { cost }`) via a read-only Account Analytics token.
   - [ ] Optionally also turn on **Require provider credentials** on the gateway, which enforces the same thing as `cf-aig-no-wholesale` on the dashboard side.
-- [ ] API tokens in the `api_token` table (replacing `CAIRN_TOKENS`), plus admin endpoints to create and revoke them
+- [x] API tokens in the `api_token` table, created and revoked from the web UI (**Integrations**, `GET/POST /api/v1/tokens`, `DELETE /api/v1/tokens/{id}`). `CAIRN_TOKENS` stays for bootstrap: the first browser needs a token before it can make others.
 - [ ] Webhook JSONPath mapping (`[[webhook]].map`)
 - [ ] iOS Shortcut documented and working
 
