@@ -75,8 +75,10 @@ One Shortcut covers typing, dictating and sharing from other apps. It needs only
    - Request Body: **JSON**, with two fields:
      - `text` (Text) = *Shortcut Input*
      - `tags` (Array) with one Text item, `phone`
-3. **Get Dictionary Value**: *Value* for `type` in *Contents of URL*.
-4. **Show Notification**: `Saved to Cairn as` *Dictionary Value*.
+3. **Get Dictionary Value**: *Value* for `capture_id` in *Contents of URL*.
+4. **If** *Dictionary Value* **has any value**:
+   - **Get Dictionary Value**: *Value* for `type` in *Contents of URL*, then **Show Notification**: `Saved to Cairn as` *Dictionary Value*.
+   - **Otherwise**: **Show Result** *Contents of URL*. Only a capture Cairn accepted has a `capture_id`, so anything else (a `401`, a sign-in page, a `503`) shows on screen instead of failing silently.
 
 The request it sends is exactly this. `cairn-sign-in` lets it through without a GitHub sign-in because `POST /api/v1/capture` is a machine route, and `api::tests::ios_shortcut_request_captures_with_a_capture_only_token` covers it:
 
@@ -98,8 +100,8 @@ Run that curl first: if it works, the Shortcut will too.
 
 The prefixes work from the phone as they do in the inbox: `todo: …` makes a to-do, `htt: …` parks a thought, `remind: …` a reminder; anything else lands in the inbox tagged `#unsorted` (and `#phone`).
 
-**If it doesn't work**, look at what *Get Contents of URL* returned (add **Quick Look** after it while testing):
-- `401 unauthorized`: the token is wrong or revoked, or `Bearer ` is missing.
+**If it doesn't work**, the *Otherwise* branch shows what Cairn (or the sign-in in front of it) answered:
+- `401 unauthorized`: the message says which part failed. *No Authorization header*: the header is missing or its key is misspelled. *Must be `Bearer <token>`*: the value isn't the token (`Bearer` in any case, then the token; a bare `cairn_…` token also works). *Token not recognised*: it was copied incompletely, it's been revoked, or `cairn` couldn't load the token table (look for `api tokens loaded` in `docker compose logs cairn`).
 - A GitHub sign-in page instead of JSON: the URL path isn't exactly `/api/v1/capture` or the method isn't POST, so the sign-in didn't let it through.
 - `503 spool_unavailable`: Cairn couldn't write the capture to disk. Nothing was saved; run it again.
 

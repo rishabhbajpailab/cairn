@@ -129,16 +129,23 @@ impl TokenSet {
 
     /// The token presented in `Authorization: Bearer …`, if it is one we know.
     pub fn authenticate(&self, headers: &HeaderMap) -> Result<TokenEntry, ApiError> {
-        let raw = headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .ok_or_else(ApiError::unauthorized)?;
+        let value = headers.get(axum::http::header::AUTHORIZATION).ok_or_else(|| {
+            ApiError::unauthorized_because("no Authorization header; send `Authorization: Bearer <token>`")
+        })?;
+        let raw = value
+            .to_str()
+            .ok()
+            .and_then(presented_token)
+            .ok_or_else(|| ApiError::unauthorized_because("the Authorization header must be `Bearer <token>`"))?;
         let digest = sha256_hex(raw);
         if let Some(e) = self.fixed.iter().find(|e| e.sha256 == digest) {
             return Ok(e.clone());
         }
-        self.stored().iter().find(|e| e.sha256 == digest).cloned().ok_or_else(ApiError::unauthorized)
+        self.stored().iter().find(|e| e.sha256 == digest).cloned().ok_or_else(|| {
+            ApiError::unauthorized_because(
+                "token not recognised: check it was copied whole and isn't revoked under Integrations",
+            )
+        })
     }
 
     /// Like [`authenticate`](Self::authenticate), and the token must allow `scope`.
@@ -151,6 +158,20 @@ impl TokenSet {
     pub fn check(&self, headers: &HeaderMap, scope: Scope) -> Result<String, ApiError> {
         self.require(headers, scope).map(|e| e.name)
     }
+}
+
+/// The token in an `Authorization` value. Forgiving about what phones and hand-typed headers
+/// get wrong: the scheme in any case (RFC 9110 makes it case-insensitive), stray whitespace
+/// around the token, and a bare `cairn_…` token with no scheme at all (the prefix makes it
+/// unambiguous). Anything else, such as `Basic …`, is refused.
+fn presented_token(value: &str) -> Option<&str> {
+    let v = value.trim();
+    let token = match v.split_once(char::is_whitespace) {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("bearer") => rest.trim(),
+        _ if v.starts_with(crate::tokens::TOKEN_PREFIX) => v,
+        _ => return None,
+    };
+    (!token.is_empty() && !token.contains(char::is_whitespace)).then_some(token)
 }
 
 pub fn sha256_hex(s: &str) -> String {
@@ -173,6 +194,43 @@ mod tests {
         assert_eq!(set.check(&headers("s3cret"), Scope::Capture).unwrap(), "phone");
         assert!(set.check(&headers("s3cret"), Scope::Read).is_err());
         assert!(set.check(&headers("wrong"), Scope::Capture).is_err());
+    }
+
+    fn raw_auth(value: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(axum::http::header::AUTHORIZATION, value.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn header_is_read_forgivingly_but_never_loosely() {
+        let tok = "cairn_0123abcd";
+        let set = TokenSet::from_env_str(&format!("phone:capture:{}", sha256_hex(tok)));
+        for v in [
+            format!("Bearer {tok}"),
+            format!("bearer {tok}"),
+            format!("BEARER   {tok}  "),
+            format!(" Bearer\t{tok}"),
+            tok.to_string(),
+            format!("  {tok} "),
+        ] {
+            assert_eq!(set.check(&raw_auth(&v), Scope::Capture).unwrap(), "phone", "{v:?}");
+        }
+        for v in
+            [format!("Basic {tok}"), "Bearer".into(), "Bearer ".into(), format!("Bearer {tok} extra"), "s3cret".into()]
+        {
+            assert!(set.check(&raw_auth(&v), Scope::Capture).is_err(), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn a_401_says_which_part_failed_without_echoing_the_token() {
+        let set = TokenSet::from_env_str("");
+        let msg = |h: &HeaderMap| set.authenticate(h).unwrap_err().message;
+        assert!(msg(&HeaderMap::new()).contains("no Authorization header"));
+        assert!(msg(&raw_auth("Token abc")).contains("must be `Bearer <token>`"));
+        let m = msg(&raw_auth("Bearer cairn_secretvalue"));
+        assert!(m.contains("not recognised") && !m.contains("secretvalue"), "{m}");
     }
 
     #[test]
