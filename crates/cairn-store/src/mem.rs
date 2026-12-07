@@ -1,4 +1,7 @@
-use crate::{ApiTokenRow, Applied, Result, Store, StoreError, check_ops};
+use crate::{
+    ApiTokenRow, Applied, BatchMeta, BeforeNeeded, LoggedOp, Result, Store, StoreError, before_needed, check_ops,
+    op_kind_name, op_target,
+};
 use async_trait::async_trait;
 use cairn_domain::{Capture, Cmp, Edge, Id, Item, Lifecycle, Op, OpKind, Query, SortDir, View, reltime};
 use chrono::{DateTime, Utc};
@@ -20,7 +23,7 @@ struct Inner {
     views: HashMap<Id, View>,
     captures: HashMap<Id, Capture>,
     tokens: Vec<ApiTokenRow>,
-    ops: Vec<(Id, Op)>,
+    ops: Vec<LoggedOp>,
 }
 
 impl MemStore {
@@ -60,7 +63,7 @@ fn apply_one(state: &mut Inner, op: &Op) -> Result<()> {
             }
             state.items.insert(item.id, item.clone());
         }
-        OpKind::ItemPatch { id, title, payload, tags, pinned, idx, unset } => {
+        OpKind::ItemPatch { id, title, payload, tags, pinned, idx, unset, type_version } => {
             let it = state.items.get_mut(id).ok_or_else(|| StoreError::NotFound(id.to_string()))?;
             if let Some(t) = title {
                 it.title = t.clone();
@@ -84,6 +87,9 @@ fn apply_one(state: &mut Inner, op: &Op) -> Result<()> {
             for k in unset {
                 it.payload.remove(k);
                 it.idx.remove(k);
+            }
+            if let Some(v) = type_version {
+                it.type_version = *v;
             }
             it.updated_at = Utc::now();
         }
@@ -124,10 +130,28 @@ fn apply_one(state: &mut Inner, op: &Op) -> Result<()> {
             state.edges.remove(id).ok_or_else(|| StoreError::NotFound(id.to_string()))?;
         }
         OpKind::ViewCreate { view } => {
+            if state.views.contains_key(&view.id) {
+                return Err(StoreError::Conflict(format!("view {} exists", view.id)));
+            }
             state.views.insert(view.id, view.clone());
         }
+        OpKind::ViewUpdate { id, name, query, config } => {
+            let v = state.views.get_mut(id).ok_or_else(|| StoreError::NotFound(format!("view {id}")))?;
+            if let Some(n) = name {
+                v.name = n.clone();
+            }
+            if let Some(q) = query {
+                v.query = q.clone();
+            }
+            if let Some(c) = config {
+                v.config = c.clone();
+            }
+        }
+        OpKind::ViewDelete { id } => {
+            state.views.remove(id).ok_or_else(|| StoreError::NotFound(format!("view {id}")))?;
+        }
         OpKind::ViewLayout { id, item, entry } => {
-            let v = state.views.get_mut(id).ok_or_else(|| StoreError::NotFound(id.to_string()))?;
+            let v = state.views.get_mut(id).ok_or_else(|| StoreError::NotFound(format!("view {id}")))?;
             match entry {
                 Some(e) => {
                     v.layout.insert(*item, e.clone());
@@ -141,17 +165,51 @@ fn apply_one(state: &mut Inner, op: &Op) -> Result<()> {
     Ok(())
 }
 
+/// The `before` snapshot for an op (see [`before_needed`]), from the state it will change.
+fn snapshot(state: &Inner, kind: &OpKind) -> Result<Option<Value>> {
+    Ok(match before_needed(kind) {
+        None => None,
+        Some(BeforeNeeded::Item(id)) => state.items.get(&id).map(serde_json::to_value).transpose()?,
+        Some(BeforeNeeded::Edge(id)) => state.edges.get(&id).map(serde_json::to_value).transpose()?,
+        Some(BeforeNeeded::View(id)) => state.views.get(&id).map(serde_json::to_value).transpose()?,
+        Some(BeforeNeeded::LayoutEntry { view, item }) => state.views.get(&view).map(|v| match v.layout.get(&item) {
+            Some(e) => serde_json::json!({ "entry": e }),
+            None => serde_json::json!({}),
+        }),
+    })
+}
+
 #[async_trait]
 impl Store for MemStore {
-    async fn apply(&self, ops: Vec<Op>) -> Result<Applied> {
+    async fn apply_with(&self, ops: Vec<Op>, meta: BatchMeta) -> Result<Applied> {
         check_ops(&ops)?;
         let mut guard = self.write();
         // Apply to a scratch copy so a failing op leaves state untouched (atomic batch).
         let mut scratch = guard.clone();
         let batch = Id::new();
+        let at = Utc::now();
         for op in &ops {
+            let before = snapshot(&scratch, &op.kind)?;
             apply_one(&mut scratch, op)?;
-            scratch.ops.push((batch, op.clone()));
+            let purge = matches!(op.kind, OpKind::ItemPurge { .. });
+            scratch.ops.push(LoggedOp {
+                batch,
+                at,
+                actor: op.actor.as_log_string(),
+                kind: op_kind_name(&op.kind).into(),
+                target: op_target(&op.kind),
+                before,
+                after: if purge { None } else { Some(serde_json::to_value(&op.kind)?) },
+                reverts: meta.reverts.clone(),
+            });
+            if let OpKind::ItemPurge { id } = &op.kind {
+                // Redact the purged item's history, as the SurrealDB store does.
+                let target = format!("item:{id}");
+                for row in scratch.ops.iter_mut().filter(|r| r.target == target) {
+                    row.before = None;
+                    row.after = None;
+                }
+            }
         }
         *guard = scratch;
         Ok(Applied { batch, count: ops.len() })
@@ -228,6 +286,16 @@ impl Store for MemStore {
         Ok(self.read().views.get(&id).cloned())
     }
 
+    async fn list_views(&self) -> Result<Vec<View>> {
+        let mut v: Vec<View> = self.read().views.values().cloned().collect();
+        v.sort_by_key(|v| v.id);
+        Ok(v)
+    }
+
+    async fn recent_ops(&self, actor: &str, limit: u32) -> Result<Vec<LoggedOp>> {
+        Ok(self.read().ops.iter().rev().filter(|r| r.actor == actor).take(limit as usize).cloned().collect())
+    }
+
     async fn put_capture(&self, capture: Capture) -> Result<()> {
         self.write().captures.insert(capture.id, capture);
         Ok(())
@@ -288,6 +356,8 @@ fn field(it: &Item, name: &str) -> Value {
         "created_at" => Value::String(it.created_at.to_rfc3339()),
         "updated_at" => Value::String(it.updated_at.to_rfc3339()),
         "pinned" => Value::Bool(it.pinned),
+        "type_version" => Value::from(it.type_version),
+        "lifecycle" => serde_json::to_value(it.lifecycle).unwrap_or(Value::Null),
         other => {
             let key = other.strip_prefix("idx.").unwrap_or(other);
             it.idx.get(key).cloned().unwrap_or(Value::Null)
@@ -301,10 +371,11 @@ fn matches_where(it: &Item, name: &str, op: Cmp, value: &Value) -> bool {
     match op {
         Cmp::Eq => v == *value,
         Cmp::Ne => v != *value,
-        Cmp::Lt => cmp_values(&v, value) == Less,
-        Cmp::Lte => cmp_values(&v, value) != Greater,
-        Cmp::Gt => cmp_values(&v, value) == Greater,
-        Cmp::Gte => cmp_values(&v, value) != Less,
+        // A missing field never matches an ordering comparison (same as SurrealHttpStore).
+        Cmp::Lt => !v.is_null() && cmp_values(&v, value) == Less,
+        Cmp::Lte => !v.is_null() && cmp_values(&v, value) != Greater,
+        Cmp::Gt => !v.is_null() && cmp_values(&v, value) == Greater,
+        Cmp::Gte => !v.is_null() && cmp_values(&v, value) != Less,
         Cmp::In => value.as_array().is_some_and(|a| a.contains(&v)),
         Cmp::Contains => {
             v.as_array().is_some_and(|a| a.contains(value))

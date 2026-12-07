@@ -37,7 +37,7 @@ plugins/
 - **`index`** lists the payload fields exposed to `where`, `sort` and views. The core copies these into `item.idx.*` on write, so SurrealDB can index them without knowing about payloads. `datetime` fields are normalised to one fixed-width UTC format (`2026-01-01T09:30:00.000Z`, `reltime::canonical`), and so are absolute and relative times in `where` values. Datetimes are stored as strings, so this is what makes comparisons and sorting correct. Missing fields never match `lt`/`lte`/`gt`/`gte`.
 - **`capture` matchers** are declarative only: prefix, regex, or JSON-shape match. Plugins never run code during ingest.
 - **`actions`** are declarative patches or lifecycle operations. They run identically whether triggered from the UI, from Discord buttons, or as AI-proposed ops.
-- **Migrations:** when `version` goes up, add a step to `migrations.json`, such as `{ "from": 1, "steps": [{ "rename": ["text", "body"] }, { "default": ["priority", 0] }] }`. The available steps are `rename`, `default`, `drop`, `map` (enum remap) and `move` (into a nested object). Migrations are **declarative on purpose**, because the core is Rust and doesn't embed a JS runtime. The core runs them lazily on read, or in bulk through an admin endpoint (`POST /api/v1/admin/migrate-type/{type}`, M2). For anything more complicated, write a one-off script against the REST API.
+- **Migrations:** when `version` goes up, add `"migrations": "migrations.json"` to plugin.json and a step to that file, such as `{ "from": 1, "steps": [{ "rename": ["text", "body"] }, { "default": ["priority", 0] }] }`. The available steps are `rename`, `default`, `drop`, `map` (enum remap) and `move` (into a nested object). Migrations are **declarative on purpose**, because the core is Rust and doesn't embed a JS runtime. The core runs them when an outdated item is next edited (in the same op as the edit), or in bulk with `POST /api/v1/admin/migrate-type/{type}[?dry_run=true]` (admin scope). That migrates up to 2000 outdated items per call, in batches of 100, and answers `{ type, version, dry_run, outdated, migrated, failed: [{ id, from, reason }] }`. An item whose migrated payload fails the new schema, or that has a gap in its migration steps, is listed in `failed` and left alone. Bulk batches are ordinary user batches, so they show up in undo. For anything more complicated, write a one-off script against the REST API.
 
 ### `views.js` contract (framework-agnostic)
 
@@ -48,7 +48,7 @@ Each renderer is a plain function that receives a DOM element and returns update
 export default {
   card(el, item, ctx)   { /* compact; boards, lists, search results */ return { update(item) {}, destroy() {} } },
   node(el, item, ctx)   { /* canvas node */ },
-  detail(el, item, ctx) { /* full read view */ },
+  detail(el, item, ctx) { /* read-only overview, shown above the payload form */ },
   editor(el, item, ctx) { /* optional: replaces the payload form; see below */ },
   form: { /* optional: tweaks to the base payload form; see below */ },
 }
@@ -75,7 +75,7 @@ The types are in `web/src/lib/plugin-api.ts` (`FormHooks`). The server stays the
 
 Card and node renderers should keep their own controls small (a checkbox, say). A tap anywhere else on a card or row opens the item; taps on `input`, `button`, `a`, `label`, `select` and `textarea` are left to the renderer.
 
-`ctx` gives you `patch(partial)`, `action(name)`, `link(toId, kind)`, `navigate(id)` and `theme` (`'light'` or `'dark'`, following the theme the user picked in the web app, which may differ from the OS setting). Style with the CSS custom properties `--fg`, `--muted`, `--line`, `--accent` and `--accent2` rather than fixed colours, so renderers follow the theme. Any renderer you leave out falls back to a generic JSON renderer.
+`ctx` gives you `patch(partial)`, `action(name)` (runs one of your `actions` through `POST /api/v1/items/{id}/actions/{name}`), `link(toId, kind)`, `navigate(id)` (opens that item in a window on top), and since 1.1.0 the read-only `query(q)` (items matching a [Query](data-model.md#query)) and `edges()` (every link touching this item), and `theme` (`'light'` or `'dark'`, following the theme the user picked in the web app, which may differ from the OS setting). Style with the CSS custom properties `--fg`, `--muted`, `--line`, `--accent` and `--accent2` rather than fixed colours, so renderers follow the theme. Any renderer you leave out falls back to a generic JSON renderer.
 
 Plugins are trusted code and are **not sandboxed** (single user, your own repo). Revisit this if plugins ever come from anyone else.
 

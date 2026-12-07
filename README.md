@@ -43,10 +43,10 @@ To deploy on the VPS, see [docs/deploy.md](docs/deploy.md). CI publishes both im
 
 ## Status
 
-**1.0.0.** Running on a VPS since 28 Nov 2026 (M1). Working today:
+**1.1.0** (release candidates on the `1.1.0-RC` branch; `main` is 1.0.1). Running on a VPS since 28 Nov 2026 (M1). Working today:
 - capture from REST, webhooks (with JSONPath mapping) and Discord, plus a documented iOS Shortcut, through a durable spool
-- the web UI: inbox, canvas, editing, links, trash and restore, API tokens
+- the web UI: inbox, a filterable table with saved views, canvases with saved layouts, a board of buckets, editing, links, trash and restore, undo and redo, API tokens
 - reminders on a deterministic scheduler, GitHub sign-in in front of everything, a nightly backup to S3/R2 from a systemd timer
 - the spend-capped AI gateway
 
-**Not built yet:** the AI tasks themselves (triage, digest and the review queue, M5), saved canvas layouts (M3) and GC (M6). See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Not built yet:** Discord actions and digests (M4), the AI tasks themselves (triage, digest and the review queue, M5) and GC (M6). See [docs/ROADMAP.md](docs/ROADMAP.md).

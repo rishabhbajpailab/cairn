@@ -1,4 +1,4 @@
-import type { ApiToken, Edge, Item, Query, Scope, TypeInfo } from './types';
+import type { ApiToken, Edge, HistoryState, Item, LayoutEntry, Query, Scope, TypeInfo, View, ViewKind } from './types';
 
 // The web UI sits behind the GitHub sign-in (ADR 0015); the API still wants a write-scoped token.
 // Browser storage is a per-browser convenience only, so guard every access.
@@ -75,10 +75,15 @@ export const api = {
     call<Item>('PATCH', `/api/v1/items/${id}`, body),
   create: (type: string, payload: Record<string, unknown>, tags: string[] = []) =>
     call<Item>('POST', '/api/v1/items', { type, payload, tags }),
+  /** Run a plugin-declared action (`actions` in the type's plugin.json). */
+  action: (id: string, name: string) => call<Item>('POST', `/api/v1/items/${id}/actions/${encodeURIComponent(name)}`),
   lifecycle: (id: string, to: 'active' | 'archived' | 'trashed') => call<void>('POST', `/api/v1/items/${id}/lifecycle`, { to }),
   edges: (id: string) => call<Edge[]>('GET', `/api/v1/items/${id}/edges`),
   link: (from: string, to: string, kind: string) => call<Edge>('POST', '/api/v1/edges', { from, to, kind }),
   unlink: (edgeId: string) => call<void>('DELETE', `/api/v1/edges/${edgeId}`),
+  /** Between buckets as one undo step; leave out `from` to add, `to` to take out. */
+  move: (id: string, from: string | null, to: string | null) =>
+    call<{ edge: Edge | null }>('POST', `/api/v1/items/${id}/move`, { from, to }),
   types: () => call<{ types: TypeInfo[] }>('GET', '/api/v1/types'),
   /** Seed the "Getting started" checklist; a no-op if one was ever seeded. */
   onboard: () => call<{ created: boolean; bucket: string | null; steps: number }>('POST', '/api/v1/onboarding'),
@@ -87,4 +92,18 @@ export const api = {
   createToken: (name: string, scopes: Scope[]) =>
     call<{ token: string; entry: ApiToken }>('POST', '/api/v1/tokens', { name, scopes }),
   revokeToken: (id: string) => call<void>('DELETE', `/api/v1/tokens/${id}`),
+  views: (kind?: ViewKind) => call<{ views: View[] }>('GET', `/api/v1/views${kind ? `?kind=${kind}` : ''}`),
+  view: (id: string) => call<View>('GET', `/api/v1/views/${id}`),
+  createView: (kind: ViewKind, name: string, query: Query = {}, config: Record<string, unknown> = {}) =>
+    call<View>('POST', '/api/v1/views', { kind, name, query, config }),
+  updateView: (id: string, body: { name?: string; query?: Query; config?: Record<string, unknown> }) =>
+    call<View>('PATCH', `/api/v1/views/${id}`, body),
+  deleteView: (id: string) => call<void>('DELETE', `/api/v1/views/${id}`),
+  /** One batch, so one undo step. `null` takes an item's entry off the view. */
+  setLayout: (id: string, entries: Record<string, LayoutEntry | null>) =>
+    call<void>('PUT', `/api/v1/views/${id}/layout`, { entries }),
+  history: () => call<HistoryState>('GET', '/api/v1/history'),
+  /** `batch` is what the UI showed; the server refuses if something else is on top by now. */
+  undo: (batch?: string) => call<{ batch: string; summary: string }>('POST', '/api/v1/undo', { batch }),
+  redo: (batch?: string) => call<{ batch: string; summary: string }>('POST', '/api/v1/redo', { batch }),
 };

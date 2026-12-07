@@ -15,7 +15,10 @@
 //! Verified against SurrealDB 4.0.1 by `tests/live_surreal.rs` (run it against Surreal Cloud
 //! too; see docs/deploy.md).
 
-use crate::{ApiTokenRow, Applied, Result, Store, StoreError, check_ops, surreal_cbor};
+use crate::{
+    ApiTokenRow, Applied, BatchMeta, BeforeNeeded, LoggedOp, Result, Store, StoreError, before_needed, check_ops,
+    op_kind_name, op_target, surreal_cbor,
+};
 use async_trait::async_trait;
 use base64::Engine;
 use cairn_domain::{Capture, Cmp, Edge, Id, Item, Lifecycle, Op, OpKind, Query, SortDir, View, reltime};
@@ -165,6 +168,58 @@ impl<T: HttpTransport> SurrealHttpStore<T> {
         Ok(serde_json::from_value(first)?)
     }
 
+    /// `before` snapshots for a batch (see [`before_needed`]), read in one request just before
+    /// the batch is sent. One entry per op; `None` where the op needs none.
+    async fn snapshots(&self, ops: &[Op]) -> Result<Vec<Option<Value>>> {
+        let needs: Vec<Option<BeforeNeeded>> = ops.iter().map(|o| before_needed(&o.kind)).collect();
+        if needs.iter().all(Option::is_none) {
+            return Ok(vec![None; ops.len()]);
+        }
+        let mut sql = String::new();
+        let mut vars = Map::new();
+        let mut slots = Vec::new(); // (op index, need)
+        for (n, need) in needs.iter().enumerate() {
+            let Some(need) = need else { continue };
+            let var = format!("s{n}");
+            let stmt = match need {
+                BeforeNeeded::Item(id) => {
+                    vars.insert(var.clone(), json!(id));
+                    format!("SELECT {ITEM_PROJECTION} FROM ONLY type::record('item', ${var});")
+                }
+                BeforeNeeded::Edge(id) => {
+                    vars.insert(var.clone(), json!(id));
+                    format!("SELECT {EDGE_PROJECTION} FROM ONLY type::record('link', ${var});")
+                }
+                BeforeNeeded::View(id) => {
+                    vars.insert(var.clone(), json!(id));
+                    format!("SELECT *, record::id(id) AS id FROM ONLY type::record('view', ${var});")
+                }
+                BeforeNeeded::LayoutEntry { view, .. } => {
+                    vars.insert(var.clone(), json!(view));
+                    format!("SELECT VALUE layout FROM ONLY type::record('view', ${var});")
+                }
+            };
+            sql.push_str(&stmt);
+            sql.push('\n');
+            slots.push((n, *need));
+        }
+        let results = self.rpc_query(&sql, Value::Object(vars)).await?;
+        let mut out = vec![None; ops.len()];
+        for ((n, need), r) in slots.into_iter().zip(results) {
+            if r.is_null() {
+                continue;
+            }
+            out[n] = Some(match need {
+                BeforeNeeded::LayoutEntry { item, .. } => match r.get(item.to_string()) {
+                    Some(e) if !e.is_null() => json!({ "entry": e }),
+                    _ => json!({}),
+                },
+                _ => r,
+            });
+        }
+        Ok(out)
+    }
+
     /// Apply schema files not yet recorded in `_migration`, in the order given.
     pub async fn migrate(&self, files: &[SchemaFile<'_>]) -> Result<Vec<String>> {
         let applied: Vec<String> =
@@ -212,33 +267,8 @@ fn item_content(item: &Item) -> Result<Value> {
     Ok(v)
 }
 
-fn op_target(kind: &OpKind) -> String {
-    match kind {
-        OpKind::ItemCreate { item } => format!("item:{}", item.id),
-        OpKind::ItemPatch { id, .. } | OpKind::ItemLifecycle { id, .. } | OpKind::ItemPurge { id } => {
-            format!("item:{id}")
-        }
-        OpKind::EdgeCreate { edge } => format!("link:{}", edge.id),
-        OpKind::EdgeDelete { id } => format!("link:{id}"),
-        OpKind::ViewCreate { view } => format!("view:{}", view.id),
-        OpKind::ViewLayout { id, .. } => format!("view:{id}"),
-    }
-}
-
-fn op_kind_name(kind: &OpKind) -> &'static str {
-    match kind {
-        OpKind::ItemCreate { .. } => "item.create",
-        OpKind::ItemPatch { .. } => "item.patch",
-        OpKind::ItemLifecycle { .. } => "item.lifecycle",
-        OpKind::ItemPurge { .. } => "item.purge",
-        OpKind::EdgeCreate { .. } => "edge.create",
-        OpKind::EdgeDelete { .. } => "edge.delete",
-        OpKind::ViewCreate { .. } => "view.create",
-        OpKind::ViewLayout { .. } => "view.patch",
-    }
-}
-
 const EXISTS_ITEM: &str = "IF !record::exists(type::record('item', $__ID)) { THROW 'not found: item ' + $__ID; };";
+const EXISTS_VIEW: &str = "IF !record::exists(type::record('view', $__ID)) { THROW 'not found: view ' + $__ID; };";
 
 /// Emit the SurrealQL for one op, binding its variables with the `p{n}_` prefix.
 fn op_sql(n: usize, op: &Op, vars: &mut Map<String, Value>) -> Result<String> {
@@ -247,6 +277,7 @@ fn op_sql(n: usize, op: &Op, vars: &mut Map<String, Value>) -> Result<String> {
         vars.insert(format!("p{n}_{name}"), val);
     };
     let exists = |var: String| EXISTS_ITEM.replace("$__ID", &var);
+    let view_exists = |var: String| EXISTS_VIEW.replace("$__ID", &var);
 
     Ok(match &op.kind {
         OpKind::ItemCreate { item } => {
@@ -254,9 +285,12 @@ fn op_sql(n: usize, op: &Op, vars: &mut Map<String, Value>) -> Result<String> {
             bind("c", item_content(item)?);
             format!("CREATE type::record('item', {}) CONTENT {} RETURN NONE;", v("id"), v("c"))
         }
-        OpKind::ItemPatch { id, title, payload, tags, pinned, idx, unset } => {
+        OpKind::ItemPatch { id, title, payload, tags, pinned, idx, unset, type_version } => {
             bind("id", json!(id));
             let mut m = Map::new();
+            if let Some(v) = type_version {
+                m.insert("type_version".into(), json!(v));
+            }
             if let Some(t) = title {
                 m.insert("title".into(), json!(t));
             }
@@ -346,16 +380,47 @@ fn op_sql(n: usize, op: &Op, vars: &mut Map<String, Value>) -> Result<String> {
             bind("c", c);
             format!("CREATE type::record('view', {}) CONTENT {} RETURN NONE;", v("id"), v("c"))
         }
+        OpKind::ViewUpdate { id, name, query, config } => {
+            bind("id", json!(id));
+            let mut sets = Vec::new();
+            if let Some(n) = name {
+                bind("name", json!(n));
+                sets.push(format!("name = {}", v("name")));
+            }
+            if let Some(q) = query {
+                bind("query", serde_json::to_value(q)?);
+                sets.push(format!("query = {}", v("query")));
+            }
+            if let Some(c) = config {
+                bind("config", Value::Object(c.clone()));
+                sets.push(format!("config = {}", v("config")));
+            }
+            if sets.is_empty() {
+                view_exists(v("id"))
+            } else {
+                format!(
+                    "{} UPDATE type::record('view', {}) SET {} RETURN NONE;",
+                    view_exists(v("id")),
+                    v("id"),
+                    sets.join(", ")
+                )
+            }
+        }
+        OpKind::ViewDelete { id } => {
+            bind("id", json!(id));
+            format!("{} DELETE type::record('view', {});", view_exists(v("id")), v("id"))
+        }
         OpKind::ViewLayout { id, item, entry } => {
             bind("id", json!(id));
             bind("item", json!(item));
+            let check = view_exists(v("id"));
             match entry {
                 Some(e) => {
                     bind("patch", json!({ "layout": { item.to_string(): e } }));
-                    format!("UPDATE type::record('view', {}) MERGE {} RETURN NONE;", v("id"), v("patch"))
+                    format!("{check} UPDATE type::record('view', {}) MERGE {} RETURN NONE;", v("id"), v("patch"))
                 }
                 None => format!(
-                    "UPDATE type::record('view', {id}) SET layout = object::from_entries(object::entries(layout).filter(|$e| $e[0] != {item})) RETURN NONE;",
+                    "{check} UPDATE type::record('view', {id}) SET layout = object::from_entries(object::entries(layout).filter(|$e| $e[0] != {item})) RETURN NONE;",
                     id = v("id"),
                     item = v("item")
                 ),
@@ -366,22 +431,33 @@ fn op_sql(n: usize, op: &Op, vars: &mut Map<String, Value>) -> Result<String> {
 
 #[async_trait]
 impl<T: HttpTransport + 'static> Store for SurrealHttpStore<T> {
-    async fn apply(&self, ops: Vec<Op>) -> Result<Applied> {
+    async fn apply_with(&self, ops: Vec<Op>, meta: BatchMeta) -> Result<Applied> {
         check_ops(&ops)?;
+        let before = self.snapshots(&ops).await?;
         let batch = Id::new();
         let mut vars = Map::new();
         let mut sql = String::from("BEGIN TRANSACTION;\n");
+        let mut row_id = batch.0;
         for (n, op) in ops.iter().enumerate() {
             sql.push_str(&op_sql(n, op, &mut vars)?);
             sql.push('\n');
-            // Ops log row (TODO(M3): capture `before` state for undo).
-            vars.insert(format!("p{n}_opid"), json!(Id::new()));
+            // Ops log row, with the state it replaces (undo, docs/data-model.md § Op).
+            // Row ids count up from the batch id, so rows sort in the order they were applied.
+            row_id = row_id.increment().unwrap_or_else(|_| ulid::Ulid::generate());
+            vars.insert(format!("p{n}_opid"), json!(Id(row_id)));
             let mut row = json!({
                 "actor": op.actor.as_log_string(),
                 "kind": op_kind_name(&op.kind),
                 "target": op_target(&op.kind),
                 "batch": batch.to_string(),
             });
+            if let Some(b) = &before[n] {
+                row["before"] = b.clone();
+            }
+            // Only on undo/redo batches, so ordinary writes don't depend on migration 0003.
+            if let Some(r) = &meta.reverts {
+                row["reverts"] = json!(r);
+            }
             // A purge logs no payload. Leave `after` out (NONE): `option<object>` rejects NULL.
             if !matches!(op.kind, OpKind::ItemPurge { .. }) {
                 row["after"] = serde_json::to_value(&op.kind)?;
@@ -498,6 +574,19 @@ impl<T: HttpTransport + 'static> Store for SurrealHttpStore<T> {
                 "SELECT {EDGE_PROJECTION} FROM link WHERE in = type::record('item', $id) OR out = type::record('item', $id)"
             ),
             json!({ "id": id }),
+        )
+        .await
+    }
+
+    async fn list_views(&self) -> Result<Vec<View>> {
+        self.query_json("SELECT *, record::id(id) AS id FROM view ORDER BY id", json!({})).await
+    }
+
+    async fn recent_ops(&self, actor: &str, limit: u32) -> Result<Vec<LoggedOp>> {
+        self.query_json(
+            "SELECT at, actor, kind, target, batch, before, after, reverts FROM op \
+             WHERE actor = $actor ORDER BY at DESC, id DESC LIMIT $limit",
+            json!({ "actor": actor, "limit": limit.min(2000) }),
         )
         .await
     }
@@ -659,7 +748,8 @@ mod tests {
             { "status": "ERR", "result": "An error occurred: not found: item 01J..." }
         ]}));
         let (s, _) = store(vec![resp]);
-        let err = s.apply(vec![Op::new(Actor::User, OpKind::EdgeDelete { id: Id::new() })]).await.unwrap_err();
+        let edge = Edge::new(Id::new(), Id::new(), EdgeKind::Relates);
+        let err = s.apply(vec![Op::new(Actor::User, OpKind::EdgeCreate { edge })]).await.unwrap_err();
         assert!(matches!(err, StoreError::NotFound(_)), "{err:?}");
     }
 
@@ -692,8 +782,40 @@ mod tests {
             json!({ "id": 1, "result": [{ "status": "ERR", "result": "An error occurred: not found: item 01J..." }]}),
         );
         let (s, t) = store(vec![resp]);
-        assert!(s.apply(vec![Op::new(Actor::User, OpKind::EdgeDelete { id: Id::new() })]).await.is_err());
+        let edge = Edge::new(Id::new(), Id::new(), EdgeKind::Relates);
+        assert!(s.apply(vec![Op::new(Actor::User, OpKind::EdgeCreate { edge })]).await.is_err());
         assert_eq!(t.sent().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn logs_what_each_op_replaced_read_just_before_the_batch() {
+        let view = Id::new();
+        let item = Id::new();
+        let old = json!({ "id": item.to_string(), "type": "todo", "title": "Old" });
+        let layout = json!({ item.to_string(): { "x": 1.0, "y": 2.0, "collapsed": false } });
+        let (s, t) = store(vec![ok(vec![old.clone(), layout, Value::Null]), ok(vec![Value::Null; 8])]);
+        let entry = cairn_domain::LayoutEntry { x: 5.0, y: 6.0, w: None, h: None, collapsed: false };
+        s.apply(vec![
+            Op::new(Actor::User, OpKind::ItemLifecycle { id: item, to: Lifecycle::Archived }),
+            Op::new(Actor::User, OpKind::ViewLayout { id: view, item, entry: Some(entry) }),
+            Op::new(Actor::User, OpKind::ViewLayout { id: view, item: Id::new(), entry: None }),
+        ])
+        .await
+        .unwrap();
+        let sent = t.sent();
+        assert_eq!(sent.len(), 2, "one read, then one transaction");
+        let read = crate::surreal_cbor::decode(sent[0].body.as_ref().unwrap()).unwrap();
+        let sql = read["params"][0].as_str().unwrap();
+        assert!(sql.contains("FROM ONLY type::record('item', $s0)") && sql.contains("SELECT VALUE layout"), "{sql}");
+        let tx = crate::surreal_cbor::decode(sent[1].body.as_ref().unwrap()).unwrap();
+        let vars = &tx["params"][1];
+        assert_eq!(vars["p0_op"]["before"], old);
+        assert_eq!(vars["p1_op"]["before"], json!({ "entry": { "x": 1.0, "y": 2.0, "collapsed": false } }));
+        assert!(vars["p2_op"].get("before").is_none(), "missing view: no snapshot");
+        assert!(vars["p0_op"].get("reverts").is_none(), "ordinary batches don't write `reverts`");
+        // Row ids count up from the batch, so the log keeps the order ops were applied in.
+        let ids: Vec<String> = (0..3).map(|n| vars[format!("p{n}_opid")].as_str().unwrap().to_string()).collect();
+        assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
     }
 
     #[tokio::test]

@@ -15,6 +15,7 @@ pub mod auth;
 pub mod config;
 pub mod discord;
 pub mod error;
+pub mod history;
 pub mod ingest;
 pub mod items;
 pub mod onboarding;
@@ -23,6 +24,7 @@ pub mod reminders;
 pub mod schedule;
 pub mod state;
 pub mod tokens;
+pub mod views;
 pub mod webhook_map;
 
 pub use config::CoreConfig;

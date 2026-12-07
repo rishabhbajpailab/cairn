@@ -44,6 +44,8 @@ fn op_kind_name(k: &OpKind) -> &'static str {
         OpKind::EdgeCreate { .. } => "edge_create",
         OpKind::EdgeDelete { .. } => "edge_delete",
         OpKind::ViewCreate { .. } => "view_create",
+        OpKind::ViewUpdate { .. } => "view_update",
+        OpKind::ViewDelete { .. } => "view_delete",
         OpKind::ViewLayout { .. } => "view_layout",
     }
 }
@@ -98,6 +100,7 @@ fn triage(output: &Value, ctx: &ApplyCtx<'_>) -> Proposal {
                 pinned: None,
                 idx: None,
                 unset: vec![],
+                type_version: None,
             },
         ));
     }

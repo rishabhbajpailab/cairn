@@ -312,6 +312,7 @@ async fn run(s: &SurrealHttpStore<Ureq>) -> Result<(), StoreError> {
                 pinned: None,
                 idx: None,
                 unset: vec![],
+                type_version: None,
             }),
         ])
         .await;
@@ -332,6 +333,7 @@ async fn run(s: &SurrealHttpStore<Ureq>) -> Result<(), StoreError> {
         pinned: Some(true),
         idx: Some(obj(json!({ "done": true, "priority": 2, "due": "2026-01-01T00:00:00.000000Z" }))),
         unset: vec![],
+        type_version: None,
     })])
     .await?;
     let got = s.get_item(a.id).await?.expect("a");
@@ -349,6 +351,7 @@ async fn run(s: &SurrealHttpStore<Ureq>) -> Result<(), StoreError> {
         payload: Some(obj(json!({ "notes": "bring photos" }))),
         tags: None,
         pinned: None,
+        type_version: None,
         idx: None,
         unset: vec!["due".into(), "priority".into()],
     })])
@@ -375,6 +378,51 @@ async fn run(s: &SurrealHttpStore<Ureq>) -> Result<(), StoreError> {
     s.apply(vec![user(OpKind::ItemLifecycle { id: c.id, to: Lifecycle::Active })]).await?;
     let got = s.get_item(c.id).await?.expect("c");
     assert!(got.trashed_at.is_none() && got.lifecycle == Lifecycle::Active, "restore clears trashed_at");
+
+    // ── 1.1.0: before snapshots, undo tags, views list/update/delete, migrations ──
+    let history = s.recent_ops("user", 50).await?;
+    assert!(history.len() >= 4, "{history:?}");
+    let layout_row = history.iter().find(|r| r.kind == "view.patch").expect("a layout row");
+    assert!(layout_row.before.is_some(), "layout ops log the old entry");
+    let life = history.iter().find(|r| r.kind == "item.lifecycle").expect("a lifecycle row");
+    assert_eq!(life.before.as_ref().and_then(|b| b.get("lifecycle")), Some(&json!("trashed")), "{life:?}");
+    assert!(history.windows(2).all(|w| w[0].at >= w[1].at), "newest first");
+    let tagged = s
+        .apply_with(
+            vec![user(OpKind::ItemPatch {
+                id: c.id,
+                title: Some("Tagged".into()),
+                payload: None,
+                tags: None,
+                pinned: None,
+                idx: None,
+                unset: vec![],
+                type_version: Some(2),
+            })],
+            cairn_store::BatchMeta { reverts: Some(format!("undo:{}", applied.batch)) },
+        )
+        .await?;
+    let newest = s.recent_ops("user", 1).await?;
+    assert_eq!((newest[0].batch, newest[0].reverts.clone()), (tagged.batch, Some(format!("undo:{}", applied.batch))));
+    assert_eq!(newest[0].before.as_ref().and_then(|b| b.get("title")), Some(&json!(c.title)), "before = old item");
+    assert_eq!(s.get_item(c.id).await?.expect("c").type_version, 2, "type_version patched");
+    let views = s.list_views().await?;
+    assert_eq!(views.iter().map(|v| v.id).collect::<Vec<_>>(), vec![view.id]);
+    s.apply(vec![user(OpKind::ViewUpdate {
+        id: view.id,
+        name: Some("Renamed".into()),
+        query: Some(Query { types: vec!["todo".into()], ..Default::default() }),
+        config: None,
+    })])
+    .await?;
+    let v = s.get_view(view.id).await?.expect("view");
+    assert_eq!((v.name.as_str(), v.query.types.clone()), ("Renamed", vec!["todo".to_string()]));
+    let spare = cairn_domain::View { id: Id::new(), name: "Spare".into(), ..v.clone() };
+    s.apply(vec![user(OpKind::ViewCreate { view: spare.clone() })]).await?;
+    s.apply(vec![user(OpKind::ViewDelete { id: spare.id })]).await?;
+    assert!(s.get_view(spare.id).await?.is_none(), "view deleted");
+    let gone = s.apply(vec![user(OpKind::ViewLayout { id: spare.id, item: b.id, entry: None })]).await;
+    assert!(matches!(gone, Err(StoreError::NotFound(_))), "layout on a missing view: {gone:?}");
 
     // ── captures: raw, idempotent by id ──
     let cap = Capture::new(CaptureSource::new(SourceKind::Webhook), "application/json", json!({ "any": ["shape", 1] }));

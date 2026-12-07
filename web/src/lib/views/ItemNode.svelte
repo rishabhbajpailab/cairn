@@ -6,7 +6,7 @@
   let { data }: { data: { item: Item } } = $props();
 </script>
 
-<div class="node">
+<div class="node" class:bucket-node={data.item.type === 'bucket'}>
   <Handle type="target" position={Position.Left} />
   <span class="badge">{data.item.type}</span>
   <ItemView item={data.item} kind="node" />

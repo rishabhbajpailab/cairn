@@ -1,6 +1,7 @@
 use crate::edge::Edge;
 use crate::id::Id;
 use crate::item::{Item, Lifecycle};
+use crate::query::Query;
 use crate::view::{LayoutEntry, View};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -52,6 +53,9 @@ pub enum OpKind {
         /// sets this when a patch clears an optional field (`null` in `PATCH /items/{id}`).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unset: Vec<String>,
+        /// Set when a plugin migration moved the payload to a newer schema version.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        type_version: Option<u32>,
     },
     ItemLifecycle {
         id: Id,
@@ -70,6 +74,20 @@ pub enum OpKind {
     ViewCreate {
         view: View,
     },
+    /// Rename a view or change what it shows. `None` fields are left untouched.
+    ViewUpdate {
+        id: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<Query>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<Map<String, Value>>,
+    },
+    ViewDelete {
+        id: Id,
+    },
+    /// Place one item on a view (`None` removes its entry).
     ViewLayout {
         id: Id,
         item: Id,

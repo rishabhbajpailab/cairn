@@ -49,19 +49,19 @@ Each milestone should be usable on its own before the next one starts. Tick item
 
 ## M2: See it (web)
 - [x] **Themes and an animated background** (client-side only). Six preset themes plus a custom one, each a base (light, dark or auto) and two accent colours. Text, lines, readable accent text and button text are derived, so any two colours stay legible. The background effects (`web/src/lib/backdrop/effects.ts`: drift, breathing, pulse, fractal) draw only the theme's colours, at low opacity, on a ~160 px canvas stretched to the viewport. They run at 24 fps or less, pause in hidden tabs and hold still under reduced motion. In headless Chromium each one kept the main thread 1–2.5% busy. The choice is saved per browser.
-- [ ] Table view with filters (tags, type, indexed fields)
-- [ ] Richer `todo`, `hold-that-thought` and `bucket` renderers
+- [x] **Table view with filters (1.1.0).** Type, status, title words, tags (all / any / none) and the type's indexed fields (`is`, `before`/`after` with `+2d`-style times, `<`, `≥`, `is set`…), sortable columns, and filters saved as `table` views.
+- [x] **Richer `todo`, `hold-that-thought` and `bucket` renderers (1.1.0).** To-dos show priority, due (overdue in red, today and tomorrow in amber) and snoozes, with Done and Snooze buttons in the window. Parked thoughts show their context, when they come back, and Tomorrow / Next week / Archive. Buckets show their colour, how many items they hold and how many to-dos are done, and list their members. Renderers can now `query` and read `edges` (docs/plugins.md), and `ctx.action` runs plugin actions (`POST /api/v1/items/{id}/actions/{name}`).
 - [x] **Editing in the web UI (1.0.0-rc.2).** Tap a row in the inbox or a card on the canvas to open the item in a glass window: translucent and blurred, so the background effect shows through. Following a link opens the next window on top, and the ones behind step back with their title bars visible; tap one to return to it. On phones it's a card stack. The stack is the URL (`#/item/<a>/<b>/…`), so back closes one level. Only the top four layers fan out. Solid panes under `prefers-reduced-transparency`. Its payload form is the app's base form, generated from the type's JSON Schema. A plugin can tweak it with `form` hooks (field UI, hidden fields, `validate`, `beforeSave`; `reminder` uses them) or replace it with an `editor` (docs/plugins.md). The panel also has tags, pin, links (add by searching, remove), and archive, delete (to trash) and restore, each with Undo. The inbox has *Last 7 days / All / Archived / Trash* tabs, title search, select mode for bulk archive, delete or restore, and *+ New* for typed items (a bucket, say). On the canvas, tapping a link offers to remove it, and Delete/Backspace trashes selected cards. API: `POST /api/v1/items`, `DELETE /api/v1/edges/{id}`, and `null` in a `PATCH` payload clears a field (docs/data-model.md § Editing). Clicked through with Playwright (desktop, and an iPhone 13 profile) against `cairn` and SurrealDB 4.0.1. Fixed on the way:
   - concurrent writes could fail with SurrealDB's "Transaction conflict … can be retried" (seen when the checklist seed met a capture on a fresh database); `apply` now resends the batch, with a live test of 24 parallel batches
   - Undo in a toast did nothing; the capture box could wipe text typed while the previous capture was still sending; tapping a to-do's text toggled it instead of opening it
 - [x] Item detail view; archive, trash and restore in the UI
-- [ ] Bulk plugin migration endpoint (`/api/v1/admin/migrate-type/{type}`)
+- [x] **Bulk plugin migration (1.1.0):** `POST /api/v1/admin/migrate-type/{type}[?dry_run=true]` runs a type's `migrations.json` over outdated items and reports what it couldn't migrate. Editing an outdated item migrates it first.
 
 ## M3: Arrange it (canvas)
-- [ ] Persist canvas layout per view (`ViewLayout` ops) instead of local positions
-- [ ] Drag to link (choose the edge kind), drag onto a bucket for `contains`
-- [ ] Board view: buckets as columns
-- [ ] Undo/redo from the ops log (capture `before` in `apply`)
+- [x] **Canvas layout saved per view (1.1.0).** Each canvas is a view with its own name, filter (a type and tags) and card positions, saved on drop and the same in every browser. Several canvases, created, renamed and deleted from the toolbar.
+- [x] **Drag to link (1.1.0):** drop a card's line on another card (anywhere on it) and pick the kind; `contains` always points from the bucket. Dropping a card onto a bucket puts it in the bucket.
+- [x] **Board view (1.1.0):** buckets as columns plus *Not in a bucket*; drag between columns (or a card's Move menu on a phone) moves it in one undo step (`POST /api/v1/items/{id}/move`). Smart buckets list what their query finds.
+- [x] **Undo/redo from the ops log (1.1.0).** Every op logs `before`; `GET /api/v1/history`, `POST /api/v1/undo` and `/redo`; ↶ ↷ in the header and Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z. Needs schema migration 0003 (docs/data-model.md § Undo and redo).
 
 ## M4: Discord
 - [ ] Component buttons → plugin actions (`act:<id>:<action>`)

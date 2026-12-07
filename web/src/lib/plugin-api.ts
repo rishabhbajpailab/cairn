@@ -6,13 +6,19 @@
 //                 UI (`render`), add validation (`validate`) or adjust what's saved (`beforeSave`)
 //   3. `editor`:  replace the payload form entirely with your own renderer
 // Tags, pin, links and archive/delete/restore belong to every item and are always the app's.
-import type { Item } from './types';
+import type { Edge, Item, Query } from './types';
 
 export interface RendererCtx {
   patch(partial: Record<string, unknown>): Promise<void>;
+  /** Run one of the type's `actions` from plugin.json (patch, snooze, lifecycle). */
   action(name: string): Promise<void>;
   link(toId: string, kind: string): Promise<void>;
+  /** Open another item in a window on top (the back button closes it). */
   navigate(id: string): void;
+  /** Read-only: items matching a query (docs/data-model.md § Query). Since 1.1.0. */
+  query(q: Query): Promise<Item[]>;
+  /** Read-only: every link touching this item. Since 1.1.0. */
+  edges(): Promise<Edge[]>;
   theme: 'light' | 'dark';
 }
 
