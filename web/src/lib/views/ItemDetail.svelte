@@ -34,6 +34,8 @@
   let fieldList = $state<Field[]>([]);
   let hooks: FormHooks = {};
   let pluginEditor = $state(false);
+  /** The plugin's own read-only overview (`detail` renderer), shown above the form. */
+  let pluginDetail = $state(false);
   let initial = $state<Draft>({});
   let draft = $state<Draft>({});
   let edges = $state<Edge[]>([]);
@@ -60,7 +62,13 @@
       if (target !== id) return;
       // Payload editing, least to most custom: the base form from schema.json, the plugin's
       // `form` tweaks to it, or the plugin's own `editor` in its place (lib/plugin-api.ts).
-      const [typeMap, f, own] = await Promise.all([types(), loadForm(next.type), hasRenderer(next.type, 'editor')]);
+      const [typeMap, f, own, overview] = await Promise.all([
+        types(),
+        loadForm(next.type),
+        hasRenderer(next.type, 'editor'),
+        hasRenderer(next.type, 'detail'),
+      ]);
+      pluginDetail = overview;
       info = typeMap.get(next.type);
       fieldList = f.fields;
       hooks = f.hooks;
@@ -315,6 +323,12 @@
             Archived {fmt(item.archived_at)}. It’s kept and searchable, just out of the way.
           {/if}
         </p>
+      {/if}
+
+      {#if pluginDetail && !pluginEditor}
+        <section aria-label="Overview" class="overview">
+          <ItemView {item} kind="detail" onchange={(n) => setItem(n, false)} />
+        </section>
       {/if}
 
       <section aria-label="Content">

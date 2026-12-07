@@ -138,6 +138,35 @@ pub async fn create_item(
     Ok(item)
 }
 
+/// Run one of the item's plugin-declared actions (`actions` in plugin.json): a payload
+/// patch, a snooze (`snoozed_until` = now + span), a lifecycle change, or several of these.
+/// The web app's renderers call this through `ctx.action(name)`.
+pub async fn run_action(state: &AppState, actor: Actor, id: Id, name: &str) -> Result<Item, ApiError> {
+    let item = state.store.get_item(id).await?.ok_or_else(|| ApiError::not_found(id))?;
+    let spec = state.plugins.get_type(&item.item_type).and_then(|t| t.manifest.actions.get(name)).cloned().ok_or_else(
+        || ApiError::new(StatusCode::NOT_FOUND, "unknown_action", format!("{} has no action `{name}`", item.item_type)),
+    )?;
+    let mut partial = spec.patch.clone().unwrap_or_default();
+    if let Some(span) = &spec.snooze {
+        let at = cairn_domain::reltime::resolve(span, chrono::Utc::now())
+            .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_action", e.to_string()))?;
+        partial.insert("snoozed_until".into(), Value::String(cairn_domain::reltime::canonical(at)));
+    }
+    if !partial.is_empty() {
+        patch_payload(state, actor.clone(), id, partial).await?;
+    }
+    if let Some(to) = &spec.lifecycle {
+        let to = match to.as_str() {
+            "archive" | "archived" => cairn_domain::Lifecycle::Archived,
+            "trash" | "trashed" => cairn_domain::Lifecycle::Trashed,
+            _ => cairn_domain::Lifecycle::Active,
+        };
+        state.store.apply(vec![Op::new(actor, OpKind::ItemLifecycle { id, to })]).await?;
+        notify_change(state, "item.lifecycle", id, &item.item_type).await;
+    }
+    state.store.get_item(id).await?.ok_or_else(|| ApiError::not_found(id))
+}
+
 /// Result of [`migrate_type`].
 #[derive(Debug, Clone, serde::Serialize, PartialEq)]
 pub struct MigrateReport {
@@ -328,6 +357,22 @@ mod tests {
         assert_eq!((again.outdated, again.migrated), (1, 0), "only the failure is left");
 
         assert!(migrate_type(&h.state, Actor::User, "nope", true).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn actions_patch_snooze_and_archive() {
+        let h = harness();
+        let t = v1_todo(&h, json!({ "text": "A" })).await;
+        let done = run_action(&h.state, Actor::User, t.id, "complete").await.unwrap();
+        assert_eq!(done.payload["done"], json!(true));
+        let later = run_action(&h.state, Actor::User, t.id, "snooze_1d").await.unwrap();
+        assert!(later.idx["snoozed_until"].as_str().unwrap() > chrono::Utc::now().to_rfc3339().as_str());
+        assert!(run_action(&h.state, Actor::User, t.id, "explode").await.is_err());
+        let mut it = Item::new("hold-that-thought", 1, CaptureSource::new(SourceKind::Ui));
+        it.payload.insert("text".into(), json!("idea"));
+        h.state.store.apply(vec![Op::new(Actor::User, OpKind::ItemCreate { item: it.clone() })]).await.unwrap();
+        let archived = run_action(&h.state, Actor::User, it.id, "archive").await.unwrap();
+        assert_eq!(archived.lifecycle, cairn_domain::Lifecycle::Archived);
     }
 
     #[tokio::test]

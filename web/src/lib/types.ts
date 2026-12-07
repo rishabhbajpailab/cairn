@@ -74,3 +74,35 @@ export interface ApiToken {
   /** The token this browser is using. */
   current: boolean;
 }
+
+export type ViewKind = 'canvas' | 'board' | 'table' | 'calendar';
+
+export interface LayoutEntry {
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  collapsed?: boolean;
+}
+
+/** A saved view (docs/data-model.md § View). Layout lives here, never on items. */
+export interface View {
+  id: string;
+  kind: ViewKind;
+  name: string;
+  query: Query;
+  layout: Record<string, LayoutEntry>;
+  config: Record<string, unknown>;
+}
+
+export interface HistoryTop {
+  batch: string;
+  summary: string;
+  at: string;
+}
+
+/** `GET /api/v1/history`: what undo and redo would do now. */
+export interface HistoryState {
+  undo: HistoryTop | null;
+  redo: HistoryTop | null;
+}

@@ -371,10 +371,11 @@ fn matches_where(it: &Item, name: &str, op: Cmp, value: &Value) -> bool {
     match op {
         Cmp::Eq => v == *value,
         Cmp::Ne => v != *value,
-        Cmp::Lt => cmp_values(&v, value) == Less,
-        Cmp::Lte => cmp_values(&v, value) != Greater,
-        Cmp::Gt => cmp_values(&v, value) == Greater,
-        Cmp::Gte => cmp_values(&v, value) != Less,
+        // A missing field never matches an ordering comparison (same as SurrealHttpStore).
+        Cmp::Lt => !v.is_null() && cmp_values(&v, value) == Less,
+        Cmp::Lte => !v.is_null() && cmp_values(&v, value) != Greater,
+        Cmp::Gt => !v.is_null() && cmp_values(&v, value) == Greater,
+        Cmp::Gte => !v.is_null() && cmp_values(&v, value) != Less,
         Cmp::In => value.as_array().is_some_and(|a| a.contains(&v)),
         Cmp::Contains => {
             v.as_array().is_some_and(|a| a.contains(value))

@@ -36,6 +36,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/items/{id}", get(get_item).patch(patch_item))
         .route("/api/v1/items/{id}/lifecycle", post(set_lifecycle))
         .route("/api/v1/items/{id}/edges", get(item_edges))
+        .route("/api/v1/items/{id}/move", post(move_item))
+        .route("/api/v1/items/{id}/actions/{name}", post(run_action))
         .route("/api/v1/query", post(query))
         .route("/api/v1/edges", post(create_edge))
         .route("/api/v1/edges/{id}", delete(delete_edge))
@@ -198,6 +200,66 @@ async fn delete_edge(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn run_action(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path((id, name)): Path<(String, String)>,
+) -> Result<Json<Item>, ApiError> {
+    st.tokens.check(&headers, Scope::Write)?;
+    Ok(Json(items::run_action(&st, Actor::User, parse_id(&id)?, &name).await?))
+}
+
+/// Move an item between buckets: drop the `contains` link from `from`, add one from `to`, as
+/// one batch (one undo step). Either may be left out: no `from` adds to a bucket, no `to`
+/// takes it out.
+#[derive(Deserialize)]
+struct MoveBody {
+    from: Option<Id>,
+    to: Option<Id>,
+}
+
+async fn move_item(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<MoveBody>,
+) -> Result<Json<Value>, ApiError> {
+    st.tokens.check(&headers, Scope::Write)?;
+    let id = parse_id(&id)?;
+    if b.from == b.to {
+        return Ok(Json(json!({ "edge": null })));
+    }
+    for bucket in [b.from, b.to].into_iter().flatten() {
+        let it = st.store.get_item(bucket).await?.ok_or_else(|| ApiError::not_found(bucket))?;
+        if it.item_type != "bucket" {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "not_a_bucket",
+                format!("{bucket} is not a bucket"),
+            ));
+        }
+    }
+    let existing = st.store.edges_of(id).await?;
+    let contains = |from: Id| existing.iter().find(|e| e.from == from && e.to == id && e.kind == EdgeKind::Contains);
+    let mut ops = Vec::new();
+    if let Some(e) = b.from.and_then(contains) {
+        ops.push(Op::new(Actor::User, OpKind::EdgeDelete { id: e.id }));
+    }
+    let mut created = None;
+    if let Some(to) = b.to
+        && contains(to).is_none()
+    {
+        let edge = Edge::new(to, id, EdgeKind::Contains);
+        ops.push(Op::new(Actor::User, OpKind::EdgeCreate { edge: edge.clone() }));
+        created = Some(edge);
+    }
+    if !ops.is_empty() {
+        st.store.apply(ops).await?;
+        notify_change(&st, "edge.moved", id, "").await;
+    }
+    Ok(Json(json!({ "edge": created })))
+}
+
 #[derive(Deserialize)]
 struct MigrateParams {
     #[serde(default)]
@@ -267,6 +329,49 @@ mod tests {
     use crate::testing::{call, harness};
     use axum::body::Body;
     use axum::http::Request;
+
+    #[tokio::test]
+    async fn moving_between_buckets_is_one_undo_step() {
+        let h = harness();
+        let app = router().with_state(h.state.clone());
+        let post = |path: &str, body: Value| {
+            Request::post(path)
+                .header("authorization", "Bearer ui")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+        let mut ids = vec![];
+        for (t, p) in [
+            ("bucket", json!({ "name": "Home" })),
+            ("bucket", json!({ "name": "Work" })),
+            ("todo", json!({ "text": "Tax" })),
+        ] {
+            let (_, b) = call(app.clone(), post("/api/v1/items", json!({ "type": t, "payload": p }))).await;
+            ids.push(b["id"].as_str().unwrap().parse::<Id>().unwrap());
+        }
+        let (home, work, tax) = (ids[0], ids[1], ids[2]);
+        let mv = |from: Option<Id>, to: Option<Id>| {
+            post(&format!("/api/v1/items/{tax}/move"), json!({ "from": from, "to": to }))
+        };
+        let (s, b) = call(app.clone(), mv(None, Some(home))).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        call(app.clone(), mv(Some(home), Some(work))).await;
+        let edges = h.state.store.edges_of(tax).await.unwrap();
+        assert_eq!(edges.iter().map(|e| e.from).collect::<Vec<_>>(), vec![work]);
+        let (_, hist) = call(
+            app.clone(),
+            Request::get("/api/v1/history").header("authorization", "Bearer ui").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(hist["undo"]["summary"], "Moved an item between buckets");
+        call(app.clone(), post("/api/v1/undo", json!({}))).await;
+        let edges = h.state.store.edges_of(tax).await.unwrap();
+        assert_eq!(edges.iter().map(|e| e.from).collect::<Vec<_>>(), vec![home], "one step back");
+        // Only buckets can hold items.
+        let (s, b) = call(app.clone(), post(&format!("/api/v1/items/{home}/move"), json!({ "to": tax }))).await;
+        assert_eq!((s, b["error"]["code"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("not_a_bucket")));
+    }
 
     #[tokio::test]
     async fn capture_plans_item_spools_then_consumer_persists() {

@@ -4,13 +4,17 @@
   import { appearance, applyCss, palette, save } from './lib/theme.svelte';
   import { closeItem, closeTo, go, route, startRouting } from './lib/route.svelte';
   import { dismiss, toasts, type Toast } from './lib/toast.svelte';
+  import { history, redo, startHistory, undo } from './lib/history.svelte';
   import Appearance from './lib/views/Appearance.svelte';
+  import Board from './lib/views/Board.svelte';
   import Canvas from './lib/views/Canvas.svelte';
   import Inbox from './lib/views/Inbox.svelte';
   import Integrations from './lib/views/Integrations.svelte';
   import ItemDetail from './lib/views/ItemDetail.svelte';
+  import Table from './lib/views/Table.svelte';
 
   $effect(() => startRouting());
+  $effect(() => (hasToken ? startHistory() : undefined));
   let hasToken = $state(!!getToken());
   let tokenInput = $state('');
   let tokenError = $state('');
@@ -74,11 +78,31 @@
   {#if hasToken}
     <nav>
       <button class:active={route.view === 'inbox'} onclick={() => go('inbox')}>Inbox</button>
+      <button class:active={route.view === 'table'} onclick={() => go('table')}>Table</button>
       <button class:active={route.view === 'canvas'} onclick={() => go('canvas')}>Canvas</button>
+      <button class:active={route.view === 'board'} onclick={() => go('board')}>Board</button>
       <button class:active={route.view === 'integrations'} onclick={() => go('integrations')}>Integrations</button>
     </nav>
   {/if}
   <div class="push">
+    {#if hasToken}
+      <span class="history-buttons">
+        <button
+          class="icon"
+          onclick={undo}
+          disabled={!history.undo || history.busy}
+          aria-label={history.undo ? `Undo: ${history.undo.summary}` : 'Nothing to undo'}
+          title={history.undo ? `Undo: ${history.undo.summary} (Ctrl+Z)` : 'Nothing to undo'}>↶</button
+        >
+        <button
+          class="icon"
+          onclick={redo}
+          disabled={!history.redo || history.busy}
+          aria-label={history.redo ? `Redo: ${history.redo.summary}` : 'Nothing to redo'}
+          title={history.redo ? `Redo: ${history.redo.summary} (Ctrl+Shift+Z)` : 'Nothing to redo'}>↷</button
+        >
+      </span>
+    {/if}
     <Appearance />
     {#if hasToken}
       <button class="link" onclick={signOut} title="Forget the API token stored in this browser">Forget token</button>
@@ -125,6 +149,10 @@
     </section>
   {:else if route.view === 'inbox'}
     <Inbox ongotocanvas={() => go('canvas')} />
+  {:else if route.view === 'table'}
+    <Table />
+  {:else if route.view === 'board'}
+    <Board />
   {:else if route.view === 'integrations'}
     <Integrations onlostaccess={signOut} />
   {:else}
