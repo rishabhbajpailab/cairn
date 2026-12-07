@@ -77,8 +77,9 @@ impl Default for NotifySection {
 pub struct WebhookSource {
     pub source: String,
     pub token_sha256: String,
+    /// Compiled when the config is parsed: a bad path stops startup (`crate::webhook_map`).
     #[serde(default)]
-    pub map: toml::Table,
+    pub map: crate::webhook_map::WebhookMap,
 }
 
 fn default_tz() -> String {

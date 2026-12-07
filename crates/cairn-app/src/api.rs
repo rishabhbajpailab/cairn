@@ -315,6 +315,123 @@ mod tests {
         assert!(h.store.capture(msg.capture.id).is_some(), "raw capture persisted even with no item");
     }
 
+    /// The exact request the iOS Shortcut in docs/ingest.md sends: *Get Contents of URL*,
+    /// POST, Request Body JSON with `text` (the dictated or shared text) and `tags`.
+    #[tokio::test]
+    async fn ios_shortcut_request_captures_with_a_capture_only_token() {
+        let h = harness();
+        let app = router().with_state(h.state.clone());
+        let shortcut = |text: &str| {
+            Request::post("/api/v1/capture")
+                .header("authorization", "Bearer cap")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::json!({ "text": text, "tags": ["phone"] }).to_string()))
+                .unwrap()
+        };
+        let (status, body) = call(app.clone(), shortcut("todo: call the dentist")).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(body["type"], "todo");
+        let (_, body) = call(app.clone(), shortcut("https://example.com/article\nread later")).await;
+        assert_eq!(body["type"], "hold-that-thought");
+        let msgs = h.spool.drain();
+        assert_eq!(msgs.len(), 2);
+        for m in &msgs {
+            assert_eq!(m.capture.source.label.as_deref(), Some("phone"), "token name becomes source.label");
+            crate::ingest::process_capture(&h.state, m).await.unwrap();
+        }
+        let todo = msgs[0].item.as_ref().unwrap();
+        assert_eq!(todo.title, "call the dentist");
+        assert_eq!(todo.tags, vec!["phone"]);
+        assert_eq!(msgs[1].item.as_ref().unwrap().title, "https://example.com/article");
+
+        // The same token can't do anything else from the phone.
+        let req = Request::get("/api/v1/tokens").header("authorization", "Bearer cap").body(Body::empty()).unwrap();
+        assert_eq!(call(app, req).await.0, StatusCode::FORBIDDEN);
+    }
+
+    const WEBHOOK_CFG: &str = r#"
+        timezone = "UTC"
+        [[webhook]]
+        source = "github"
+        token_sha256 = "f3dcb9c3b9b8e2e5b98c1ea9bd5a0c6c1c4d8f4c4f1bb1ad1e4cf5a2e1b3b0c1"
+        map = { title = "$.issue.title", text = "$.issue.body", tags = ["github", "$.issue.labels[*].name"], type = "todo" }
+        [[webhook]]
+        source = "raw"
+        token_sha256 = "f3dcb9c3b9b8e2e5b98c1ea9bd5a0c6c1c4d8f4c4f1bb1ad1e4cf5a2e1b3b0c1"
+    "#;
+
+    fn webhook_harness() -> crate::testing::Harness {
+        let cfg = WEBHOOK_CFG.replace(
+            "f3dcb9c3b9b8e2e5b98c1ea9bd5a0c6c1c4d8f4c4f1bb1ad1e4cf5a2e1b3b0c1",
+            &crate::auth::sha256_hex("hook"),
+        );
+        crate::testing::harness_with(&cfg, cairn_http::FakeTransport::default())
+    }
+
+    fn webhook(source: &str, token: &str, body: &str) -> Request<Body> {
+        Request::post(format!("/ingest/webhook/{source}"))
+            .header("x-cairn-token", token)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn webhook_map_turns_a_delivery_into_a_typed_item() {
+        let h = webhook_harness();
+        let app = router().with_state(h.state.clone());
+        let delivery =
+            r#"{"action":"opened","issue":{"title":"Login broken","body":"Since rc.2","labels":[{"name":"Bug"}]}}"#;
+        let (status, body) = call(app, webhook("github", "hook", delivery)).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(body["type"], "todo");
+        let msg = h.spool.drain().pop().unwrap();
+        assert_eq!(msg.capture.source.kind, cairn_domain::SourceKind::Webhook);
+        assert_eq!(msg.capture.body["raw"]["action"], "opened", "the delivery is kept on the capture");
+        crate::ingest::process_capture(&h.state, &msg).await.unwrap();
+        let item = h.state.store.get_item(msg.item.unwrap().id).await.unwrap().unwrap();
+        assert_eq!(item.title, "Login broken");
+        assert_eq!(item.payload["text"], "Login broken\n\nSince rc.2");
+        assert_eq!(item.tags, vec!["bug", "github"]);
+    }
+
+    #[tokio::test]
+    async fn webhook_without_a_usable_map_is_kept_tagged_unmapped() {
+        let h = webhook_harness();
+        let app = router().with_state(h.state.clone());
+        // `github` map finds nothing in this delivery; `raw` has no map at all.
+        for source in ["github", "raw"] {
+            let (status, body) =
+                call(app.clone(), webhook(source, "hook", r#"{"zen":"Keep it logically awesome."}"#)).await;
+            assert_eq!(status, StatusCode::ACCEPTED);
+            assert_eq!(body["type"], "hold-that-thought");
+            let item = h.spool.drain().pop().unwrap().item.unwrap();
+            assert!(item.tags.contains(&"unmapped".to_string()));
+            assert!(item.tags.contains(&source.to_string()));
+            assert!(item.title.contains("Keep it logically awesome."));
+        }
+    }
+
+    #[tokio::test]
+    async fn webhook_needs_the_token_of_its_own_source() {
+        let h = webhook_harness();
+        let app = router().with_state(h.state.clone());
+        for (source, token) in [("github", "wrong"), ("nope", "hook")] {
+            let (status, _) = call(app.clone(), webhook(source, token, "{}")).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        let req = Request::post("/ingest/webhook/github").body(Body::from("{}")).unwrap();
+        assert_eq!(call(app, req).await.0, StatusCode::UNAUTHORIZED);
+        assert!(h.spool.drain().is_empty());
+    }
+
+    #[test]
+    fn a_bad_webhook_path_stops_config_parsing() {
+        let cfg = "[[webhook]]\nsource = \"x\"\ntoken_sha256 = \"00\"\nmap = { text = \"$..body\" }";
+        let e = crate::CoreConfig::parse(cfg).unwrap_err().to_string();
+        assert!(e.contains("recursive descent"), "{e}");
+    }
+
     #[tokio::test]
     async fn patching_a_reminder_rearms_the_scheduler_and_updates_idx() {
         let h = harness();

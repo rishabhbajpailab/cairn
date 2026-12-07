@@ -23,6 +23,7 @@ pub mod reminders;
 pub mod schedule;
 pub mod state;
 pub mod tokens;
+pub mod webhook_map;
 
 pub use config::CoreConfig;
 pub use state::AppState;
