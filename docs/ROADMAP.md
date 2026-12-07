@@ -39,8 +39,8 @@ Each milestone should be usable on its own before the next one starts. Tick item
   - [ ] Whether `GET …/openrouter/v1/key` is proxied with the stored key (not documented). If not, set `key_check = "best-effort"` (after setting both dashboard limits). Reconcile then reports `ok: null`. A later option is reconciling against AI Gateway analytics (GraphQL `aiGatewayRequestsAdaptiveGroups`, `sum { cost }`) via a read-only Account Analytics token.
   - [ ] Optionally also turn on **Require provider credentials** on the gateway, which enforces the same thing as `cf-aig-no-wholesale` on the dashboard side.
 - [x] API tokens in the `api_token` table, created and revoked from the web UI (**Integrations**, `GET/POST /api/v1/tokens`, `DELETE /api/v1/tokens/{id}`). `CAIRN_TOKENS` stays for bootstrap: the first browser needs a token before it can make others.
-- [ ] Webhook JSONPath mapping (`[[webhook]].map`)
-- [ ] iOS Shortcut documented and working
+- [x] Webhook JSONPath mapping (`[[webhook]].map`, `cairn_app::webhook_map`): title, text, tags, type and payload from a small JSONPath subset, checked when the config is parsed. A delivery the map can't read is kept, tagged `unmapped`.
+- [ ] iOS Shortcut documented and working. Documented step by step in docs/ingest.md § iOS Shortcut, and the exact request it sends is a test. Still to do: run it on a phone against the VPS.
 
 ### Done on the way, for the legacy Workers path
 - [x] **Build the Workers for `wasm32-unknown-unknown`** (`make build-workers`). Both build with `worker-build --release` and no code changes. Sizes: API 5.8 MB raw / 1.57 MB gzipped, gateway 1.1 MB / 0.35 MB.

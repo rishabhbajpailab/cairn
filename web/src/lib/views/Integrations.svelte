@@ -137,7 +137,8 @@
           <button type="button" class="link" onclick={() => copy(curl(created!.token))}>Copy command</button>
           <p class="muted small">
             On iPhone: a Shortcut with <em>Ask for Input</em>, then <em>Get Contents of URL</em> → POST
-            <code>{origin}/api/v1/capture</code>, header <code>Authorization: Bearer &lt;token&gt;</code>, body as text.
+            <code>{origin}/api/v1/capture</code>, header <code>Authorization: Bearer &lt;token&gt;</code>, JSON body
+            <code>text</code> = Shortcut Input. Step by step in docs/ingest.md § iOS Shortcut.
           </p>
         </details>
       {:else}

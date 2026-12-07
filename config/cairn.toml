@@ -41,4 +41,4 @@ action = "nudge"
 # [[webhook]]
 # source = "github"
 # token_sha256 = "<sha256 of the token you give the sender>"
-# map = { title = "$.title", text = "$.body", tags = ["webhook"] }
+# map = { title = "$.title", text = "$.body", tags = ["webhook", "$.labels[*]"] }   # docs/ingest.md § Webhooks
