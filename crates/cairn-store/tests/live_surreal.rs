@@ -6,7 +6,8 @@
 //! Optional: `CAIRN_SURREAL_USER` / `CAIRN_SURREAL_PASS` (default root/root),
 //! `CAIRN_SURREAL_AUTH` (`root` | `namespace`, default root; the test creates a database),
 //! `CAIRN_SURREAL_NS` (default `cairn_test`). Each run uses a fresh database, `t<ulid>`, and
-//! removes it afterwards unless `CAIRN_SURREAL_KEEP=1`.
+//! removes it afterwards unless `CAIRN_SURREAL_KEEP=1`. The contract itself runs as a
+//! database-level EDITOR user defined on that database, like production's `cairn` user.
 //!
 //! The transport is a blocking `ureq` client. That's fine in a test, and keeps tokio a
 //! dev-dependency only.
@@ -45,7 +46,13 @@ fn env(k: &str, default: &str) -> String {
     std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.into())
 }
 
+/// The admin connection that sets up (and removes) the test databases.
 fn connect(url: &str, database: &str) -> SurrealHttpStore<Ureq> {
+    let auth = AuthLevel::parse(&env("CAIRN_SURREAL_AUTH", "root")).expect("CAIRN_SURREAL_AUTH: root|namespace");
+    connect_as(url, database, &env("CAIRN_SURREAL_USER", "root"), &env("CAIRN_SURREAL_PASS", "root"), auth)
+}
+
+fn connect_as(url: &str, database: &str, user: &str, pass: &str, auth: AuthLevel) -> SurrealHttpStore<Ureq> {
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
     SurrealHttpStore::new(
         Arc::new(Ureq(agent)),
@@ -53,10 +60,9 @@ fn connect(url: &str, database: &str) -> SurrealHttpStore<Ureq> {
             url: url.into(),
             namespace: env("CAIRN_SURREAL_NS", "cairn_test"),
             database: database.into(),
-            username: env("CAIRN_SURREAL_USER", "root"),
-            password: env("CAIRN_SURREAL_PASS", "root"),
-            auth: AuthLevel::parse(&env("CAIRN_SURREAL_AUTH", "root"))
-                .expect("CAIRN_SURREAL_AUTH: root|namespace|database"),
+            username: user.into(),
+            password: pass.into(),
+            auth,
         },
     )
 }
@@ -115,7 +121,20 @@ async fn store_contract_against_live_surreal() {
     .expect("create namespace and database (needs a root or namespace user)");
     eprintln!("using {url} ns={} db={db}", env("CAIRN_SURREAL_NS", "cairn_test"));
 
-    let mut result = run(&s).await;
+    // Run the contract the way production does: as a database-level EDITOR user, which is
+    // what `deploy/surreal-init.surql` creates. Definitions made by such a user carry an AUTH
+    // LIMIT, and SurrealDB refuses some things under one (closures, which broke token creation
+    // in 1.0.0) that root never notices.
+    let app_pass = Id::new().to_string();
+    s.rpc_query(
+        &format!("USE NS {ns} DB {db}; DEFINE USER cairn_app ON DATABASE PASSWORD $pass ROLES EDITOR;"),
+        json!({ "pass": app_pass }),
+    )
+    .await
+    .expect("define the database user");
+    let app = connect_as(&url, &db, "cairn_app", &app_pass, AuthLevel::Database);
+
+    let mut result = run(&app).await;
     if result.is_ok() {
         // On a database of its own: conflicts are likeliest on a fresh, empty index.
         let db2 = format!("{db}p");

@@ -84,7 +84,7 @@ DEFINE TABLE api_token SCHEMAFULL;
 DEFINE FIELD name       ON api_token TYPE string;
 DEFINE FIELD sha256     ON api_token TYPE string;
 DEFINE FIELD scopes     ON api_token TYPE array<string>
-    ASSERT $value.all(|$s| $s IN ["capture", "read", "write", "admin"]);
+    ASSERT $value ALLINSIDE ["capture", "read", "write", "admin"];  -- was a closure until 1.0.1, see 0002
 DEFINE FIELD created_at ON api_token TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD last_used  ON api_token TYPE option<datetime>;
 DEFINE FIELD revoked    ON api_token TYPE bool DEFAULT false;
