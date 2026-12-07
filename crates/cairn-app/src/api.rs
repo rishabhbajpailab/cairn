@@ -43,7 +43,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/tasks/{id}/dry-run", post(dry_run))
         .route("/api/v1/onboarding", post(seed_onboarding))
         .route("/integrations/discord/interactions", post(crate::discord::interactions))
+        .route("/api/v1/admin/migrate-type/{type}", post(migrate_type))
         .merge(crate::tokens::routes())
+        .merge(crate::views::routes())
+        .merge(crate::history::routes())
 }
 
 fn parse_id(s: &str) -> Result<Id, ApiError> {
@@ -114,6 +117,7 @@ async fn patch_item(
                     pinned: body.pinned,
                     idx: None,
                     unset: vec![],
+                    type_version: None,
                 },
             )])
             .await?;
@@ -192,6 +196,23 @@ async fn delete_edge(
     st.store.apply(vec![Op::new(Actor::User, OpKind::EdgeDelete { id })]).await?;
     notify_change(&st, "edge.deleted", id, "").await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct MigrateParams {
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Bulk plugin migration (admin): `POST /api/v1/admin/migrate-type/{type}[?dry_run=true]`.
+async fn migrate_type(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(item_type): Path<String>,
+    axum::extract::Query(p): axum::extract::Query<MigrateParams>,
+) -> Result<Json<items::MigrateReport>, ApiError> {
+    st.tokens.check(&headers, Scope::Admin)?;
+    Ok(Json(items::migrate_type(&st, Actor::User, &item_type, p.dry_run).await?))
 }
 
 async fn list_types(State(st): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {

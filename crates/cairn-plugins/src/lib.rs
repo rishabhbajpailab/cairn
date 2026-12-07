@@ -69,6 +69,8 @@ impl Check {
 pub struct LoadedType {
     pub manifest: TypeManifest,
     pub dir: PathBuf,
+    /// From the plugin's `migrations.json` (empty if it has none).
+    pub migrations: Vec<migrate::Migration>,
     check: Check,
 }
 
@@ -173,7 +175,18 @@ impl Registry {
                     let manifest: TypeManifest = serde_json::from_value(value)
                         .map_err(|source| PluginError::Manifest { path: mpath.clone().into(), source })?;
                     let check = check_for(src, &manifest.name, sub, &d, &manifest.schema)?;
+                    let migrations = match &manifest.migrations {
+                        None => vec![],
+                        Some(f) => {
+                            let raw = src.read(sub, &d, f).ok_or_else(|| missing(f))?;
+                            let path = format!("{sub}/{d}/{f}");
+                            serde_json::from_value(parse_json(path.clone(), &raw)?)
+                                .map_err(|source| PluginError::Manifest { path: path.into(), source })?
+                        }
+                    };
+                    let name = manifest.name.clone();
                     reg.insert_checked(manifest, check, PathBuf::from(sub).join(&d))?;
+                    reg.set_migrations(&name, migrations);
                 } else {
                     let manifest: AiManifest = serde_json::from_value(value)
                         .map_err(|source| PluginError::Manifest { path: mpath.clone().into(), source })?;
@@ -204,8 +217,33 @@ impl Registry {
             return Err(PluginError::Duplicate(manifest.name));
         }
         tracing::info!(plugin = %manifest.name, version = manifest.version, "loaded type");
-        self.types.insert(manifest.name.clone(), LoadedType { manifest, dir, check });
+        self.types.insert(manifest.name.clone(), LoadedType { manifest, dir, migrations: vec![], check });
         Ok(())
+    }
+
+    /// Replace a type's migrations (tests, and plugins registered in memory).
+    pub fn set_migrations(&mut self, type_name: &str, migrations: Vec<migrate::Migration>) {
+        if let Some(t) = self.types.get_mut(type_name) {
+            t.migrations = migrations;
+        }
+    }
+
+    /// Bring a payload written at `from` up to the type's current version with its declarative
+    /// migrations. `None` if it's already current (or the type is unknown). The version
+    /// returned can be short of the current one when a migration step is missing.
+    pub fn migrate_payload(
+        &self,
+        type_name: &str,
+        payload: &Map<String, Value>,
+        from: u32,
+    ) -> Option<(Map<String, Value>, u32)> {
+        let t = self.types.get(type_name)?;
+        if from >= t.manifest.version {
+            return None;
+        }
+        let mut p = payload.clone();
+        let v = migrate::migrate(&mut p, from, &t.migrations);
+        Some((p, v))
     }
 
     /// Plugins whose schemas were compiled at load time rather than at build time, as
