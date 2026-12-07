@@ -40,7 +40,7 @@ Each milestone should be usable on its own before the next one starts. Tick item
   - [ ] Optionally also turn on **Require provider credentials** on the gateway, which enforces the same thing as `cf-aig-no-wholesale` on the dashboard side.
 - [x] API tokens in the `api_token` table, created and revoked from the web UI (**Integrations**, `GET/POST /api/v1/tokens`, `DELETE /api/v1/tokens/{id}`). `CAIRN_TOKENS` stays for bootstrap: the first browser needs a token before it can make others.
 - [x] Webhook JSONPath mapping (`[[webhook]].map`, `cairn_app::webhook_map`): title, text, tags, type and payload from a small JSONPath subset, checked when the config is parsed. A delivery the map can't read is kept, tagged `unmapped`.
-- [ ] iOS Shortcut documented and working. Documented step by step in docs/ingest.md § iOS Shortcut, and the exact request it sends is a test. Still to do: run it on a phone against the VPS.
+- [x] iOS Shortcut documented and working (docs/ingest.md § iOS Shortcut). Captured from an iPhone against the VPS on 2026-12-07. The first try failed because the header held the bare token without `Bearer `; Cairn now accepts that too.
 
 ### Done on the way, for the legacy Workers path
 - [x] **Build the Workers for `wasm32-unknown-unknown`** (`make build-workers`). Both build with `worker-build --release` and no code changes. Sizes: API 5.8 MB raw / 1.57 MB gzipped, gateway 1.1 MB / 0.35 MB.
