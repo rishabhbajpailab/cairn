@@ -57,14 +57,10 @@ pub fn surreal_store(env: &Env, cfg: &CoreConfig) -> Result<Arc<SurrealHttpStore
     Ok(Arc::new(SurrealHttpStore::new(
         Arc::new(WorkerFetch),
         SurrealConfig {
-            // `SURREAL_URL` (var or .dev.vars) overrides the committed URL, e.g. a local
-            // `surreal start` during `wrangler dev`.
-            url: env
-                .var("SURREAL_URL")
-                .ok()
-                .map(|v| v.to_string())
-                .filter(|u| !u.is_empty())
-                .unwrap_or_else(|| s.url.clone()),
+            // The committed URL is blank: `SURREAL_URL` (var or .dev.vars) sets it.
+            url: s
+                .endpoint(env.var("SURREAL_URL").ok().map(|v| v.to_string()).as_deref())
+                .map_err(|e| Error::RustError(e.to_string()))?,
             namespace: s.namespace.clone(),
             database: s.database.clone(),
             username: secret(env, "SURREAL_USER").ok_or_else(|| Error::RustError("SURREAL_USER secret".into()))?,

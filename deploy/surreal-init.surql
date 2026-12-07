@@ -3,7 +3,7 @@
 -- Don't edit the password in here: it is substituted on the way in, through a throwaway
 -- container, because `surreal sql` writes everything it is given to a history.txt:
 --   sed "s/CHANGE_ME/$CAIRN_PASS/" deploy/surreal-init.surql | docker run --rm -i \
---     surrealdb/surrealdb:v4.0.1 sql --endpoint http://surreal.glizzy.dev:8000 \
+--     surrealdb/surrealdb:v4.0.1 sql --endpoint "$SURREAL_URL" \
 --     --user root --pass … --hide-welcome
 -- Cairn gets its own namespace and a database-level user, so it can't see EoC's `eoc`
 -- namespace (and EoC's users can't see Cairn's unless they are root).

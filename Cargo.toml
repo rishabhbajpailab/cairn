@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0-rc.2"
 edition = "2024"
 publish = false
 
@@ -39,6 +39,9 @@ worker = { version = "0.9", features = ["http", "axum", "queue"] }
 # Enabled only in the Worker crates, per getrandom's guidance for libraries.
 getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+# Libraries that need random bytes directly (API token generation) take it without features;
+# the Worker crates above switch on the wasm backend.
+getrandom = "0.4"
 include_dir = "0.7"
 wasm-bindgen = "0.2"
 

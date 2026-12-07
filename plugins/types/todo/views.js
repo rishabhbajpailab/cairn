@@ -19,10 +19,11 @@ function due(item) {
 
 function render(root, item, ctx, compact) {
   root.replaceChildren();
-  const box = el('input', { type: 'checkbox', onchange: (e) => ctx.patch({ done: e.target.checked }) });
+  // Only the checkbox toggles; a tap on the text falls through to the host, which opens the item.
+  const box = el('input', { type: 'checkbox', 'aria-label': `Done: ${item.payload.text}`, onchange: (e) => ctx.patch({ done: e.target.checked }) });
   box.checked = !!item.payload.done;
   const text = el('span', { class: item.payload.done ? 'cairn-done' : '' }, item.payload.text);
-  root.append(el('label', { class: 'cairn-todo' }, box, text));
+  root.append(el('span', { class: 'cairn-todo' }, box, text));
   if (item.payload.due) root.append(el('small', { class: 'cairn-meta' }, `due ${due(item)}`));
   if (!compact && item.payload.notes) root.append(el('p', {}, item.payload.notes));
 }
@@ -36,20 +37,5 @@ export default {
   card: mount(true),
   node: mount(true),
   detail: mount(false),
-  editor(root, item, ctx) {
-    const form = el('form', { class: 'cairn-form' });
-    const text = el('input', { name: 'text', value: item.payload.text ?? '' });
-    const dueIn = el('input', { name: 'due', type: 'datetime-local' });
-    if (item.payload.due) dueIn.value = item.payload.due.slice(0, 16);
-    const notes = el('textarea', { name: 'notes' }, item.payload.notes ?? '');
-    form.append(text, dueIn, notes, el('button', { type: 'submit' }, 'Save'));
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const patch = { text: text.value, notes: notes.value };
-      if (dueIn.value) patch.due = new Date(dueIn.value).toISOString();
-      ctx.patch(patch);
-    });
-    root.replaceChildren(form);
-    return { update() {}, destroy: () => root.replaceChildren() };
-  },
+  // No `editor`: the web app's generic, schema-driven form edits to-dos (and can clear `due`).
 };

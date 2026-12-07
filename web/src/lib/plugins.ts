@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { Renderer, RendererKind, TypeViews } from './plugin-api';
+import type { FormHooks, Renderer, RendererKind, TypeViews } from './plugin-api';
 import type { TypeInfo } from './types';
 
 const cache = new Map<string, Promise<TypeViews>>();
@@ -22,6 +22,16 @@ export const jsonRenderer: Renderer = (el, item) => {
   return { update: render, destroy: () => el.replaceChildren() };
 };
 
+function views(typeName: string): Promise<TypeViews> {
+  if (!cache.has(typeName)) cache.set(typeName, load(typeName));
+  return cache.get(typeName)!;
+}
+
+/** The plugin's tweaks to the base payload form (none if it has no `form`). */
+export async function formHooks(typeName: string): Promise<FormHooks> {
+  return (await views(typeName)).form ?? {};
+}
+
 async function load(typeName: string): Promise<TypeViews> {
   const info = (await types()).get(typeName);
   if (!info?.views) return {};
@@ -35,7 +45,11 @@ async function load(typeName: string): Promise<TypeViews> {
 }
 
 export async function renderer(typeName: string, kind: RendererKind): Promise<Renderer> {
-  if (!cache.has(typeName)) cache.set(typeName, load(typeName));
-  const views = await cache.get(typeName)!;
-  return views[kind] ?? (kind === 'node' ? views.card : undefined) ?? jsonRenderer;
+  const v = await views(typeName);
+  return v[kind] ?? (kind === 'node' ? v.card : undefined) ?? jsonRenderer;
+}
+
+/** Does the plugin ship its own renderer of this kind (no fallback)? */
+export async function hasRenderer(typeName: string, kind: RendererKind): Promise<boolean> {
+  return !!(await views(typeName))[kind];
 }

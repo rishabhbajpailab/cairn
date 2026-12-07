@@ -1,10 +1,34 @@
 <script lang="ts">
+  import { setLifecycle } from '../actions';
   import { api, flag } from '../api';
   import { subscribe } from '../live';
-  import type { Item } from '../types';
+  import { openItem } from '../route.svelte';
+  import type { Item, Lifecycle, Query } from '../types';
   import ItemView from './ItemView.svelte';
+  import NewItem from './NewItem.svelte';
 
   let { ongotocanvas }: { ongotocanvas?: () => void } = $props();
+
+  type Filter = 'recent' | 'all' | 'archived' | 'trashed';
+  const FILTERS: { id: Filter; label: string }[] = [
+    { id: 'recent', label: 'Last 7 days' },
+    { id: 'all', label: 'All' },
+    { id: 'archived', label: 'Archived' },
+    { id: 'trashed', label: 'Trash' },
+  ];
+  let filter = $state<Filter>('recent');
+  let search = $state('');
+  let selecting = $state(false);
+  let selected = $state(new Set<string>());
+  let creating = $state(false);
+
+  function listQuery(f: Filter, text: string): Query {
+    const q: Query = { limit: 200 };
+    if (f === 'recent') q.updated_since = '-7d';
+    if (f === 'archived' || f === 'trashed') q.lifecycle = [f as Lifecycle];
+    if (text.trim()) q.text = text.trim();
+    return q;
+  }
 
   const ONBOARDING = 'onboarding';
   const EXAMPLES = [
@@ -23,17 +47,21 @@
   let busy = $state(false);
   let input: HTMLInputElement;
 
-  const rest = $derived(items.filter((i) => !i.tags.includes(ONBOARDING)));
+  // The checklist has its own panel in the default view; elsewhere its steps are ordinary items.
+  const plain = $derived(filter === 'recent' && !search.trim());
+  const rest = $derived(plain ? items.filter((i) => !i.tags.includes(ONBOARDING)) : items);
+  const picked = $derived(rest.filter((i) => selected.has(i.id)));
   const done = $derived(steps.filter((s) => s.payload.done === true).length);
 
   async function refresh() {
     try {
       const [recent, stepItems, buckets] = await Promise.all([
-        api.query({ updated_since: '-7d', limit: 200 }),
+        api.query(listQuery(filter, search)),
         api.query({ types: ['todo'], tags_any: [ONBOARDING], limit: 50 }),
         api.query({ types: ['bucket'], tags_any: [ONBOARDING], lifecycle: ['active', 'archived', 'trashed'], limit: 1 }),
       ]);
       items = recent;
+      selected = new Set([...selected].filter((id) => recent.some((i) => i.id === id)));
       steps = stepItems.sort((a, b) => a.created_at.localeCompare(b.created_at));
       checklist = buckets[0] ?? null;
       error = '';
@@ -86,15 +114,67 @@
   async function capture(e: SubmitEvent) {
     e.preventDefault();
     if (!text.trim()) return;
+    // Clear now, not after the reply, so a quick next capture isn't wiped; put it back on error.
+    const sent = text;
+    text = '';
     try {
-      const r = await api.capture(text);
-      text = '';
+      const r = await api.capture(sent);
       // The item appears when the spool consumer writes it; the hub event triggers refresh.
       notice = r.type ? `Captured as ${r.type}. It’ll appear in a moment.` : 'Captured. It’ll appear in a moment.';
       error = '';
     } catch (err) {
+      if (!text) text = sent;
       error = (err as Error).message;
     }
+  }
+
+  // Re-query when the filter or search changes (search debounced).
+  let first = true;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    void filter;
+    void search;
+    if (first) {
+      first = false;
+      return;
+    }
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(refresh, 200);
+    return () => clearTimeout(searchTimer);
+  });
+
+  function setFilter(f: Filter) {
+    filter = f;
+    selected = new Set();
+  }
+
+  function toggle(id: string) {
+    const next = new Set(selected);
+    if (!next.delete(id)) next.add(id);
+    selected = next;
+  }
+
+  function selectAll() {
+    selected = picked.length === rest.length ? new Set() : new Set(rest.map((i) => i.id));
+  }
+
+  async function bulk(to: Lifecycle) {
+    busy = true;
+    try {
+      if (await setLifecycle(picked, to)) {
+        selected = new Set();
+        await refresh();
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** Tap a row to open it, unless the tap was on something interactive inside it. */
+  function onRowClick(e: MouseEvent, item: Item) {
+    if ((e.target as HTMLElement).closest('input, button, a, label, select, textarea')) return;
+    if (selecting) toggle(item.id);
+    else openItem(item.id);
   }
 
   function useExample(prefix: string) {
@@ -138,7 +218,7 @@
     {#each [1, 2, 3] as _}<li><span class="bar"></span></li>{/each}
   </ul>
 {:else}
-  {#if steps.length}
+  {#if steps.length && plain}
     <section class="panel">
       <div class="panel-head">
         <h2>{checklist?.title ?? 'Getting started'}</h2>
@@ -147,7 +227,11 @@
       </div>
       <ul class="list">
         {#each steps as step (step.id)}
-          <li><ItemView item={step} kind="detail" onchange={replace} /></li>
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the › button is the keyboard path) -->
+          <li class="row-link" onclick={(e) => onRowClick(e, step)}>
+            <ItemView item={step} kind="detail" onchange={replace} />
+            <button class="chev" onclick={() => openItem(step.id)} aria-label={`Open ${step.title}`}>›</button>
+          </li>
         {/each}
       </ul>
       <div class="panel-foot">
@@ -161,17 +245,63 @@
     </section>
   {/if}
 
+  <div class="list-bar">
+    <div class="segmented" role="tablist" aria-label="Which items">
+      {#each FILTERS as f (f.id)}
+        <button role="tab" aria-selected={filter === f.id} class:active={filter === f.id} onclick={() => setFilter(f.id)}>{f.label}</button>
+      {/each}
+    </div>
+    <input class="search" type="search" bind:value={search} placeholder="Search titles" aria-label="Search titles" />
+    <div class="list-tools">
+      {#if rest.length}
+        <button class="link" onclick={() => { selecting = !selecting; selected = new Set(); }}>{selecting ? 'Done' : 'Select'}</button>
+      {/if}
+      <button onclick={() => (creating = true)} title="Create an item of a chosen type">+ New</button>
+    </div>
+  </div>
+
+  {#if selecting}
+    <div class="bulk-bar" role="toolbar" aria-label="Selected items">
+      <label class="check"><input type="checkbox" checked={!!rest.length && picked.length === rest.length} indeterminate={!!picked.length && picked.length < rest.length} onchange={selectAll} /> {picked.length} selected</label>
+      <span class="push">
+        {#if filter === 'trashed'}
+          <button onclick={() => bulk('active')} disabled={busy || !picked.length}>Restore</button>
+        {:else}
+          {#if filter === 'archived'}
+            <button onclick={() => bulk('active')} disabled={busy || !picked.length}>Unarchive</button>
+          {:else}
+            <button onclick={() => bulk('archived')} disabled={busy || !picked.length}>Archive</button>
+          {/if}
+          <button class="danger" onclick={() => bulk('trashed')} disabled={busy || !picked.length}>Delete</button>
+        {/if}
+      </span>
+    </div>
+  {/if}
+
+  {#if filter === 'trashed' && rest.length}
+    <p class="muted small">Items in the trash are deleted for good once the trash retention passes (30 days by default). Open one to restore it.</p>
+  {/if}
+
   {#if rest.length}
-    <h2 class="section">Last 7 days</h2>
     <ul class="list">
       {#each rest as item (item.id)}
-        <li>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (the › button and checkbox are the keyboard path) -->
+        <li class="row-link" class:selected={selected.has(item.id)} onclick={(e) => onRowClick(e, item)}>
+          {#if selecting}
+            <input type="checkbox" class="pick" checked={selected.has(item.id)} onchange={() => toggle(item.id)} aria-label={`Select ${item.title}`} />
+          {/if}
           <span class="badge">{item.type}</span>
           <ItemView {item} onchange={replace} />
-          {#each item.tags as tag}<span class="tag">#{tag}</span>{/each}
+          <span class="row-tags">{#each item.tags as tag}<span class="tag">#{tag}</span>{/each}</span>
+          {#if item.pinned}<span class="pin" title="Pinned">★</span>{/if}
+          {#if !selecting}<button class="chev" onclick={() => openItem(item.id)} aria-label={`Open ${item.title}`}>›</button>{/if}
         </li>
       {/each}
     </ul>
+  {:else if !plain && !error}
+    <p class="muted empty-filter">
+      {search.trim() ? `Nothing matches “${search.trim()}”.` : filter === 'trashed' ? 'The trash is empty.' : filter === 'archived' ? 'Nothing archived yet.' : 'No items yet.'}
+    </p>
   {:else if !error}
     <div class="empty">
       <h2>{steps.length ? 'Nothing captured yet' : 'Your inbox is clear'}</h2>
@@ -190,3 +320,5 @@
     </div>
   {/if}
 {/if}
+
+{#if creating}<NewItem onclose={() => (creating = false)} />{/if}

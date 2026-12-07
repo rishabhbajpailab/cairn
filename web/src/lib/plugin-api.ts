@@ -1,4 +1,11 @@
 // Contract for plugins/types/*/views.js (ADR 0006). Plugins are plain ES modules.
+//
+// Editing has three levels; a plugin picks the least it needs:
+//   1. nothing:   the base form, generated from schema.json, edits the payload
+//   2. `form`:    tweak the base form: relabel, hide or reorder fields, give a field its own
+//                 UI (`render`), add validation (`validate`) or adjust what's saved (`beforeSave`)
+//   3. `editor`:  replace the payload form entirely with your own renderer
+// Tags, pin, links and archive/delete/restore belong to every item and are always the app's.
 import type { Item } from './types';
 
 export interface RendererCtx {
@@ -18,4 +25,39 @@ export type Renderer = (el: HTMLElement, item: Item, ctx: RendererCtx) => Mounte
 
 export type RendererKind = 'card' | 'node' | 'detail' | 'editor';
 
-export type TypeViews = Partial<Record<RendererKind, Renderer>>;
+/** A field input of the plugin's own. `value` is the payload value (undefined when unset);
+ *  call `set(v)` on every change (`undefined` clears an optional field). */
+export type FieldRenderer = (
+  el: HTMLElement,
+  field: { key: string; label: string; required: boolean; value: unknown; readonly: boolean; set(v: unknown): void },
+) => { update(value: unknown): void; destroy(): void };
+
+export interface FieldOverride {
+  label?: string;
+  help?: string;
+  hidden?: boolean;
+  render?: FieldRenderer;
+}
+
+/** Field key -> message, or one message for the whole form. Empty/undefined means valid. */
+export type ValidationResult = Record<string, string> | string | undefined | null;
+
+export interface FormHooks {
+  /** Per-field overrides, keyed by payload field. */
+  fields?: Record<string, FieldOverride>;
+  /** Field keys to show first, in this order; the rest follow in schema order. */
+  order?: string[];
+  /** Runs before every save, on the payload as it would be after the save. */
+  validate?(payload: Record<string, unknown>, item: Item | null): ValidationResult;
+  /** Adjust the outgoing change set (create: the full payload; edit: only changed keys,
+   *  `null` clears). Return the object to send. */
+  beforeSave?(changes: Record<string, unknown>, ctx: { payload: Record<string, unknown>; item: Item | null }): Record<string, unknown>;
+}
+
+export interface TypeViews {
+  card?: Renderer;
+  node?: Renderer;
+  detail?: Renderer;
+  editor?: Renderer;
+  form?: FormHooks;
+}

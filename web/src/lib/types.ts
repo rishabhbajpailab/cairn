@@ -15,6 +15,8 @@ export interface Item {
   source: { kind: string; ref?: string; label?: string };
   created_at: string;
   updated_at: string;
+  archived_at?: string;
+  trashed_at?: string;
 }
 
 export interface Edge {
@@ -48,6 +50,27 @@ export interface TypeInfo {
   index: Record<string, string>;
   actions: Record<string, { discord_button?: string }>;
   views?: string;
+  /** URL of the payload's JSON Schema (drives the generic editor). */
+  schema?: string;
+  /** false for types only the scheduler writes (task, task-run). */
+  creatable?: boolean;
+  /** payload field the title is derived from */
+  title_from?: string;
 }
 
 export const EDGE_KINDS = ['relates', 'contains', 'blocks', 'derived-from', 'remind-about'] as const;
+
+export type Scope = 'capture' | 'read' | 'write' | 'admin';
+
+/** A row of the Integrations page (`GET /api/v1/tokens`). Never carries the token or its hash. */
+export interface ApiToken {
+  id: string | null;
+  name: string;
+  scopes: Scope[];
+  /** `stored`: made in the app, revocable. `config`: from CAIRN_TOKENS in deploy/cairn.env. */
+  source: 'stored' | 'config';
+  created_at: string | null;
+  revoked: boolean;
+  /** The token this browser is using. */
+  current: boolean;
+}

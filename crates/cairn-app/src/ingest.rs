@@ -64,8 +64,7 @@ pub async fn webhook_handler(
         .ok_or_else(ApiError::unauthorized)?;
     let content_type = header(&headers, "content-type").unwrap_or("application/json").to_string();
     let raw = parse_body(&content_type, &body);
-    // TODO(M1): apply `src.map` (JSONPath) → {title, text, tags, type}. Unmapped → tag `unmapped`.
-    let mapped = json!({ "text": raw.to_string(), "tags": ["unmapped", src.source] });
+    let mapped = src.map.apply(&src.source, &raw);
     let mut source = CaptureSource::new(SourceKind::Webhook);
     source.reference = Some(src.source.clone());
     let r = ingest(&state, source, content_type, mapped).await?;

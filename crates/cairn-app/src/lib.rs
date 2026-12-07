@@ -22,6 +22,8 @@ pub mod ports;
 pub mod reminders;
 pub mod schedule;
 pub mod state;
+pub mod tokens;
+pub mod webhook_map;
 
 pub use config::CoreConfig;
 pub use state::AppState;
@@ -62,9 +64,10 @@ pub(crate) mod testing {
             store: store.clone(),
             plugins: Arc::new(cairn_plugins::Registry::load(&root).unwrap()),
             tokens: Arc::new(TokenSet::from_env_str(&format!(
-                "phone:capture:{};ui:write:{}",
+                "phone:capture:{};ui:write:{};me:admin:{}",
                 sha256_hex("cap"),
-                sha256_hex("ui")
+                sha256_hex("ui"),
+                sha256_hex("adm")
             ))),
             spool: spool.clone(),
             hub: hub.clone(),

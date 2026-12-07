@@ -29,7 +29,7 @@ pub const STEPS: &[(&str, &str, i64)] = &[
     ),
     (
         "Give your phone a capture-only token",
-        "Pick a long random token, run make hash to get its sha256, and add phone:capture:<sha256> to CAIRN_TOKENS in deploy/cairn.env, then recreate the cairn container. A capture token can only POST /api/v1/capture, so it is safe on a phone. See docs/ingest.md.",
+        "Open Integrations at the top of the app, create a token with \"Capture only\", and copy it: it is shown once. A capture token can only POST /api/v1/capture, so it is safe on a phone, and you can revoke it there at any time. See docs/ingest.md.",
         2,
     ),
     (

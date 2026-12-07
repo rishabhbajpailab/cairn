@@ -74,7 +74,7 @@ vps-logs:
 vps-backup:                            ## export Cairn's namespace to backups/ (no upload)
 	@sh deploy/backup.sh --no-upload
 
-vps-backup-upload:                     ## export, then upload to S3/R2 (deploy/backup.env); weekly from cron
+vps-backup-upload:                     ## export, then upload to S3/R2 (deploy/backup.env); nightly from a timer
 	@sh deploy/backup.sh
 
 # Native, no containers, against `make db` (root/root). CAIRN_TOKENS comes from your shell,

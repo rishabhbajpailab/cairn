@@ -22,10 +22,29 @@ pub struct CoreConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SurrealSection {
-    /// HTTPS endpoint of the Surreal Cloud instance.
+    /// Endpoint of the SurrealDB host. Blank in the committed config: each deployment sets its
+    /// own, normally with `SURREAL_URL`. Read it through [`SurrealSection::endpoint`].
+    #[serde(default)]
     pub url: String,
     pub namespace: String,
     pub database: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the SurrealDB address is not set: set SURREAL_URL, or [surreal] url in the config")]
+pub struct NoSurrealUrl;
+
+impl SurrealSection {
+    /// The address to use: `over` (`SURREAL_URL`) if it isn't blank, otherwise `url`. Neither
+    /// set is an error, so a deployment that forgot it stops at startup and says why.
+    pub fn endpoint(&self, over: Option<&str>) -> Result<String, NoSurrealUrl> {
+        [over.unwrap_or_default(), &self.url]
+            .into_iter()
+            .map(str::trim)
+            .find(|u| !u.is_empty())
+            .map(str::to_owned)
+            .ok_or(NoSurrealUrl)
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -58,8 +77,9 @@ impl Default for NotifySection {
 pub struct WebhookSource {
     pub source: String,
     pub token_sha256: String,
+    /// Compiled when the config is parsed: a bad path stops startup (`crate::webhook_map`).
     #[serde(default)]
-    pub map: toml::Table,
+    pub map: crate::webhook_map::WebhookMap,
 }
 
 fn default_tz() -> String {
@@ -89,5 +109,23 @@ mod tests {
             CoreConfig::parse(include_str!("../../../config/cairn.toml")).expect("config/cairn.toml must stay valid");
         assert_eq!(cfg.tz(), chrono_tz::America::Los_Angeles);
         assert!(cfg.gc.is_some());
+    }
+
+    #[test]
+    fn repo_config_ships_without_a_database_address() {
+        let cfg =
+            CoreConfig::parse(include_str!("../../../config/cairn.toml")).expect("config/cairn.toml must stay valid");
+        let s = cfg.surreal.expect("[surreal]");
+        assert_eq!(s.url, "");
+        assert_eq!(s.endpoint(None), Err(NoSurrealUrl));
+    }
+
+    #[test]
+    fn the_override_wins_and_blanks_count_as_unset() {
+        let s = |url: &str| SurrealSection { url: url.into(), namespace: "cairn".into(), database: "main".into() };
+        assert_eq!(s("http://file:8000").endpoint(Some(" http://env:8000 ")).as_deref(), Ok("http://env:8000"));
+        assert_eq!(s("http://file:8000").endpoint(Some("  ")).as_deref(), Ok("http://file:8000"));
+        assert_eq!(s("http://file:8000").endpoint(None).as_deref(), Ok("http://file:8000"));
+        assert_eq!(s(" ").endpoint(Some("")), Err(NoSurrealUrl));
     }
 }

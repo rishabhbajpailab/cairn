@@ -8,7 +8,7 @@
 Since ADR 0014, Cairn has no Cloudflare Access in front, so its pages and API relied on Cairn's own bearer tokens alone. It shares EoC's SurrealDB, which EoC treats as disposable by design, but Cairn's namespace can't be rebuilt from anything. Both were open questions in EoC's `docs/DECISIONS.md`. The author answered them on 2026-11-27:
 
 1. Cairn gets its own GitHub sign-in, with a separate OAuth App and its own secrets.
-2. Cairn's namespace is backed up weekly to S3 or R2.
+2. Cairn's namespace is backed up weekly to S3 or R2. (Amended 2 Dec 2026: **nightly**, to an R2 bucket of its own, `cairn-backup`, from a systemd timer, since the host has no cron. See `docs/deploy.md`, "Backups".)
 
 ## Decision
 

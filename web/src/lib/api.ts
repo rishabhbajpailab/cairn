@@ -1,4 +1,4 @@
-import type { Edge, Item, Query, TypeInfo } from './types';
+import type { ApiToken, Edge, Item, Query, Scope, TypeInfo } from './types';
 
 // The web UI sits behind the GitHub sign-in (ADR 0015); the API still wants a write-scoped token.
 // Browser storage is a per-browser convenience only, so guard every access.
@@ -69,11 +69,22 @@ export const api = {
   capture: (text: string) => call<{ capture_id: string; item_id: string | null; type: string | null }>('POST', '/api/v1/capture', text, 'text/plain'),
   query: (q: Query) => call<Item[]>('POST', '/api/v1/query', q),
   item: (id: string) => call<Item>('GET', `/api/v1/items/${id}`),
+  /** Shallow merge into the payload; a `null` value clears that field. */
   patch: (id: string, payload: Record<string, unknown>) => call<Item>('PATCH', `/api/v1/items/${id}`, { payload }),
+  update: (id: string, body: { payload?: Record<string, unknown>; tags?: string[]; pinned?: boolean }) =>
+    call<Item>('PATCH', `/api/v1/items/${id}`, body),
+  create: (type: string, payload: Record<string, unknown>, tags: string[] = []) =>
+    call<Item>('POST', '/api/v1/items', { type, payload, tags }),
   lifecycle: (id: string, to: 'active' | 'archived' | 'trashed') => call<void>('POST', `/api/v1/items/${id}/lifecycle`, { to }),
   edges: (id: string) => call<Edge[]>('GET', `/api/v1/items/${id}/edges`),
   link: (from: string, to: string, kind: string) => call<Edge>('POST', '/api/v1/edges', { from, to, kind }),
+  unlink: (edgeId: string) => call<void>('DELETE', `/api/v1/edges/${edgeId}`),
   types: () => call<{ types: TypeInfo[] }>('GET', '/api/v1/types'),
   /** Seed the "Getting started" checklist; a no-op if one was ever seeded. */
   onboard: () => call<{ created: boolean; bucket: string | null; steps: number }>('POST', '/api/v1/onboarding'),
+  tokens: () => call<{ tokens: ApiToken[]; can_admin: boolean }>('GET', '/api/v1/tokens'),
+  /** The token itself comes back once, here; Cairn keeps only its hash. */
+  createToken: (name: string, scopes: Scope[]) =>
+    call<{ token: string; entry: ApiToken }>('POST', '/api/v1/tokens', { name, scopes }),
+  revokeToken: (id: string) => call<void>('DELETE', `/api/v1/tokens/${id}`),
 };

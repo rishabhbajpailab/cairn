@@ -45,6 +45,26 @@ async fn handle(app: &AppState, row: &Row) -> Outcome {
     }
 }
 
+/// Load the `api_token` table into memory, retrying with backoff while SurrealDB is down.
+/// Until it succeeds only `CAIRN_TOKENS` authenticate. Ends after the first success: from
+/// then on, creates and revokes keep the in-memory copy current.
+pub async fn load_tokens(app: AppState) {
+    let mut wait = std::time::Duration::from_secs(2);
+    loop {
+        match cairn_app::tokens::load(&app).await {
+            Ok(n) => {
+                tracing::info!(active = n, "api tokens loaded");
+                return;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, retry_in = ?wait, "couldn't load api tokens; only CAIRN_TOKENS work until this succeeds");
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(std::time::Duration::from_secs(300));
+            }
+        }
+    }
+}
+
 /// Drain the spool forever. Runs the backlog on startup, so anything accepted before a
 /// restart or while SurrealDB was down gets delivered.
 pub async fn consume(app: AppState, spool: Arc<SqliteSpool>) {
