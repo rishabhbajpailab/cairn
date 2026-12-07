@@ -208,7 +208,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cairn-api-worker"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-domain"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "chrono",
  "serde",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-gateway-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "cairn-http",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-gateway-server"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-gateway-worker"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-gc"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "cairn-domain",
  "chrono",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-http"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "reqwest",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-plugins"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "cairn-domain",
  "jsonschema",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-plugins-embedded"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "cairn-plugins",
  "include_dir",
@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-scheduler"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "cairn-domain",
  "chrono",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-server"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-store"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
